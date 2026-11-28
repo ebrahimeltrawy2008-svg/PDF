@@ -60,6 +60,9 @@ class HomeViewModel(
 
     val events: Flow<HomeEvent> = eventChannel.receiveAsFlow()
 
+    val allFolders: StateFlow<List<FolderEntity>> = repository.observeAllFolders()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     private val content: Flow<Pair<List<FolderEntity>, List<DocumentEntity>>> =
         combine(currentFolderId, query) { folderId, q -> folderId to q.trim() }
             .flatMapLatest { (folderId, q) ->

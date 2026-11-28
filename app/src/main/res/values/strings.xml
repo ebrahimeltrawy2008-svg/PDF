@@ -1,4 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Study Notes</string>
+    <string name="home_title">My Library</string>
+    <string name="search_hint">Search folders and PDFs</string>
+    <string name="clear_search">Clear search</string>
+    <string name="import_pdf">Import PDF</string>
+    <string name="importing">Importing…</string>
+    <string name="new_folder">New folder</string>
+    <string name="folders_section">Folders</string>
+    <string name="documents_section">Documents</string>
+    <string name="empty_title">Nothing here yet</string>
+    <string name="empty_subtitle">Import a PDF or create a folder to get started</string>
+    <string name="search_empty_title">No results</string>
+    <string name="search_empty_subtitle">Try a different search term</string>
+    <string name="breadcrumb_home">Library</string>
+    <string name="back">Back</string>
+    <string name="switch_to_list">Switch to list view</string>
+    <string name="switch_to_grid">Switch to grid view</string>
+    <string name="theme">Theme</string>
+    <string name="theme_system">System default</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="more_options">More options</string>
+    <string name="edit">Edit</string>
+    <string name="rename">Rename</string>
+    <string name="delete">Delete</string>
+    <string name="move">Move</string>
+    <string name="cancel">Cancel</string>
+    <string name="save">Save</string>
+    <string name="create">Create</string>
+    <string name="folder_name">Folder name</string>
+    <string name="document_name">Document name</string>
+    <string name="edit_folder">Edit folder</string>
+    <string name="rename_document">Rename document</string>
+    <string name="create_folder_title">New folder</string>
+    <string name="choose_color">Color</string>
+    <string name="delete_folder_title">Delete folder?</string>
+    <string name="delete_folder_message">“%1$s” and everything inside it, including folders, documents and annotations, will be deleted. The original PDF files on your device are not deleted.</string>
+    <string name="delete_document_title">Delete document?</string>
+    <string name="delete_document_message">“%1$s” and all your annotations on it will be deleted. The original PDF file on your device is not deleted.</string>
+    <string name="move_to_title">Move to</string>
+    <string name="root_folder">Library (top level)</string>
+    <string name="page_progress">Page %1$d of %2$d</string>
+    <string name="import_success">Imported “%1$s”</string>
+    <string name="import_failed">Couldn\'t import this PDF</string>
+    <string name="invalid_move">It can\'t be moved to that location</string>
+    <string name="name_required">A name is required</string>
+    <string name="viewer_last_page">Last opened page: %1$d</string>
+    <plurals name="pages_count">
+        <item quantity="one">%d page</item>
+        <item quantity="other">%d pages</item>
+    </plurals>
 </resources>
