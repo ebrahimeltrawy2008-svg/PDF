@@ -1,0 +1,216 @@
+package com.studynotes.app.data
+
+import android.content.ContentResolver
+import android.content.Context
+import android.content.Intent
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.provider.OpenableColumns
+import com.studynotes.app.data.local.AppDatabase
+import com.studynotes.app.data.local.entity.DefaultFolderColor
+import com.studynotes.app.data.local.entity.DocumentEntity
+import com.studynotes.app.data.local.entity.FolderEntity
+import com.studynotes.app.data.local.entity.PageAnnotationEntity
+import com.studynotes.app.data.model.PageAnnotations
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+
+class AppRepository(context: Context, db: AppDatabase) {
+
+    private val resolver: ContentResolver = context.applicationContext.contentResolver
+    private val folderDao = db.folderDao()
+    private val documentDao = db.documentDao()
+    private val annotationDao = db.pageAnnotationDao()
+
+    // ---------- Folders ----------
+
+    fun observeFolders(parentId: Long?): Flow<List<FolderEntity>> = folderDao.observeChildren(parentId)
+
+    fun observeAllFolders(): Flow<List<FolderEntity>> = folderDao.observeAll()
+
+    fun searchFolders(query: String): Flow<List<FolderEntity>> = folderDao.search(escapeLike(query))
+
+    suspend fun getFolder(id: Long): FolderEntity? = folderDao.getById(id)
+
+    suspend fun createFolder(
+        name: String,
+        parentId: Long?,
+        colorArgb: Int = DefaultFolderColor
+    ): Long = folderDao.insert(
+        FolderEntity(parentId = parentId, name = name.trim(), colorArgb = colorArgb)
+    )
+
+    suspend fun renameFolder(id: Long, name: String) {
+        folderDao.rename(id, name.trim(), System.currentTimeMillis())
+    }
+
+    suspend fun setFolderColor(id: Long, colorArgb: Int) {
+        folderDao.setColor(id, colorArgb, System.currentTimeMillis())
+    }
+
+    /** Returns false if the move would create a cycle or the target does not exist. */
+    suspend fun moveFolder(id: Long, newParentId: Long?): Boolean = withContext(Dispatchers.IO) {
+        val all = folderDao.getAll()
+        if (all.none { it.id == id }) return@withContext false
+        if (newParentId != null) {
+            if (newParentId == id) return@withContext false
+            if (all.none { it.id == newParentId }) return@withContext false
+            if (newParentId in descendantIds(all, id)) return@withContext false
+        }
+        folderDao.move(id, newParentId, System.currentTimeMillis())
+        true
+    }
+
+    suspend fun deleteFolder(id: Long) = withContext(Dispatchers.IO) {
+        val folders = folderDao.getAll()
+        val doomedFolders = descendantIds(folders, id) + id
+        val doomedUris = documentDao.getAll()
+            .filter { doc ->
+                val fid = doc.folderId
+                fid != null && fid in doomedFolders
+            }
+            .map { it.uriString }
+        folderDao.delete(id)
+        releaseUnusedPermissions(doomedUris)
+    }
+
+    // ---------- Documents ----------
+
+    fun observeDocuments(folderId: Long?): Flow<List<DocumentEntity>> = documentDao.observeInFolder(folderId)
+
+    fun searchDocuments(query: String): Flow<List<DocumentEntity>> = documentDao.search(escapeLike(query))
+
+    fun observeRecentDocuments(limit: Int = 10): Flow<List<DocumentEntity>> = documentDao.observeRecent(limit)
+
+    fun observeDocument(id: Long): Flow<DocumentEntity?> = documentDao.observeById(id)
+
+    suspend fun getDocument(id: Long): DocumentEntity? = documentDao.getById(id)
+
+    suspend fun importPdf(uri: Uri, folderId: Long?): Result<DocumentEntity> = withContext(Dispatchers.IO) {
+        runCatching {
+            try {
+                resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: SecurityException) {
+                // Provider does not offer persistable permissions; continue with the transient grant.
+            }
+            val pageCount = resolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                PdfRenderer(pfd).use { renderer -> renderer.pageCount }
+            } ?: throw IllegalStateException("Unable to open PDF")
+            if (pageCount <= 0) throw IllegalStateException("PDF has no pages")
+
+            val rawName = queryDisplayName(uri) ?: uri.lastPathSegment ?: "Untitled"
+            val title = rawName.removeSuffix(".pdf").removeSuffix(".PDF").ifBlank { "Untitled" }
+            val document = DocumentEntity(
+                folderId = folderId,
+                title = title,
+                uriString = uri.toString(),
+                fileSizeBytes = querySize(uri),
+                pageCount = pageCount
+            )
+            val id = documentDao.insert(document)
+            document.copy(id = id)
+        }
+    }
+
+    suspend fun renameDocument(id: Long, title: String) {
+        documentDao.rename(id, title.trim())
+    }
+
+    suspend fun moveDocument(id: Long, folderId: Long?): Boolean {
+        if (folderId != null && folderDao.getById(folderId) == null) return false
+        documentDao.move(id, folderId)
+        return true
+    }
+
+    suspend fun updateLastOpened(id: Long, page: Int) {
+        documentDao.updateLastOpened(id, page, System.currentTimeMillis())
+    }
+
+    suspend fun deleteDocument(id: Long) = withContext(Dispatchers.IO) {
+        val doc = documentDao.getById(id) ?: return@withContext
+        documentDao.delete(id)
+        releaseUnusedPermissions(listOf(doc.uriString))
+    }
+
+    // ---------- Annotations ----------
+
+    suspend fun getPageAnnotations(documentId: Long, pageIndex: Int): PageAnnotations {
+        val entity = annotationDao.getForPage(documentId, pageIndex) ?: return PageAnnotations()
+        return PageAnnotations(entity.strokes, entity.tapes)
+    }
+
+    suspend fun getAllPageAnnotations(documentId: Long): Map<Int, PageAnnotations> =
+        annotationDao.getForDocument(documentId).associate { it.pageIndex to PageAnnotations(it.strokes, it.tapes) }
+
+    suspend fun savePageAnnotations(documentId: Long, pageIndex: Int, annotations: PageAnnotations) {
+        if (annotations.isEmpty) {
+            annotationDao.deleteForPage(documentId, pageIndex)
+        } else {
+            annotationDao.upsert(
+                PageAnnotationEntity(
+                    documentId = documentId,
+                    pageIndex = pageIndex,
+                    strokes = annotations.strokes,
+                    tapes = annotations.tapes
+                )
+            )
+        }
+    }
+
+    // ---------- Helpers ----------
+
+    private fun queryDisplayName(uri: Uri): String? = try {
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) cursor.getString(index) else null
+            } else null
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun querySize(uri: Uri): Long = try {
+        resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (index >= 0 && !cursor.isNull(index)) cursor.getLong(index) else 0L
+            } else 0L
+        } ?: 0L
+    } catch (_: Exception) {
+        0L
+    }
+
+    private suspend fun releaseUnusedPermissions(uris: List<String>) {
+        if (uris.isEmpty()) return
+        val stillUsed = documentDao.getAll().map { it.uriString }.toSet()
+        uris.distinct().filter { it !in stillUsed }.forEach { uriString ->
+            try {
+                resolver.releasePersistableUriPermission(
+                    Uri.parse(uriString),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {
+                // Permission was not persisted or already released.
+            }
+        }
+    }
+
+    private fun descendantIds(all: List<FolderEntity>, rootId: Long): Set<Long> {
+        val childrenByParent = all.groupBy { it.parentId }
+        val result = mutableSetOf<Long>()
+        val queue = ArrayDeque<Long>()
+        queue.add(rootId)
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            childrenByParent[current]?.forEach { child ->
+                if (result.add(child.id)) queue.add(child.id)
+            }
+        }
+        return result
+    }
+
+    private fun escapeLike(query: String): String =
+        query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+}

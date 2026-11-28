@@ -7,6 +7,7 @@
         android:required="true" />
 
     <application
+        android:name=".StudyNotesApp"
         android:allowBackup="true"
         android:icon="@android:drawable/sym_def_app_icon"
         android:roundIcon="@android:drawable/sym_def_app_icon"
