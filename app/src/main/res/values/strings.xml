@@ -82,4 +82,7 @@
     <string name="page_indicator">%1$d / %2$d</string>
     <string name="loading_pdf">Opening PDF…</string>
     <string name="open_failed">Couldn\'t open this PDF</string>
+    <string name="go_to_page">Go to page</string>
+    <string name="page_number">Page number</string>
+    <string name="go">Go</string>
 </resources>

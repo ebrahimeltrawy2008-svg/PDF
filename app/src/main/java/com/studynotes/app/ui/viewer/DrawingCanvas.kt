@@ -27,6 +27,9 @@ fun DrawingCanvas(
     onTapeCommitted: (Int, TapeData) -> Unit,
     onErased: (Int, Set<String>, Set<String>, List<StrokeData>) -> Unit,
     onTapeTapped: (String) -> Unit,
+    jumpPage: Int,
+    jumpNonce: Int,
+    onTwoFingerTap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val visibleCallback by rememberUpdatedState(onVisiblePageChanged)
@@ -35,6 +38,7 @@ fun DrawingCanvas(
     val tapeCallback by rememberUpdatedState(onTapeCommitted)
     val eraseCallback by rememberUpdatedState(onErased)
     val tapTapeCallback by rememberUpdatedState(onTapeTapped)
+    val twoFingerCallback by rememberUpdatedState(onTwoFingerTap)
 
     val listener = remember {
         object : DocumentView.Listener {
@@ -50,6 +54,7 @@ fun DrawingCanvas(
             ) = eraseCallback(page, removedStrokeIds, removedTapeIds, addedStrokes)
 
             override fun onTapeTapped(tapeId: String) = tapTapeCallback(tapeId)
+            override fun onTwoFingerTap() = twoFingerCallback()
         }
     }
 
@@ -63,6 +68,7 @@ fun DrawingCanvas(
             view.setRevealedTapes(revealedTapeIds)
             view.setPages(pages)
             view.setSource(source, initialPage)
+            view.setJumpRequest(jumpPage, jumpNonce)
         }
     )
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.RectF
@@ -57,6 +58,7 @@ class DocumentView @JvmOverloads constructor(
         fun onTapeCommitted(page: Int, tape: TapeData)
         fun onErased(page: Int, removedStrokeIds: Set<String>, removedTapeIds: Set<String>, addedStrokes: List<StrokeData>)
         fun onTapeTapped(tapeId: String)
+        fun onTwoFingerTap()
     }
 
     var listener: Listener? = null
@@ -179,6 +181,12 @@ class DocumentView @JvmOverloads constructor(
     private var tmpCx = 0f
     private var tmpCy = 0f
     private var tmpSpan = 0f
+    private var gsCx = 0f
+    private var gsCy = 0f
+    private var gsSpan = 0f
+    private var gestureStartTime = 0L
+    private var gestureMoved = false
+    private var handledJumpNonce = 0
 
     // ---------- Drawing state ----------
 
@@ -191,6 +199,10 @@ class DocumentView @JvmOverloads constructor(
     private var tapeStartX = 0f
     private var tapeStartY = 0f
     private val laser = ArrayDeque<LaserPoint>()
+    private val laserPath = Path()
+    private val laserX = FloatArray(LASER_MAX_POINTS)
+    private val laserY = FloatArray(LASER_MAX_POINTS)
+    private val laserT = LongArray(LASER_MAX_POINTS)
     private var cursorX = 0f
     private var cursorY = 0f
     private var cursorVisible = false
@@ -257,6 +269,26 @@ class DocumentView @JvmOverloads constructor(
         lastReportedPage = -1
         relayout()
         invalidate()
+    }
+
+    fun scrollToPage(page: Int) {
+        if (pageCount == 0 || pageW <= 0f) {
+            pendingInitialPage = page
+            return
+        }
+        val p = page.coerceIn(0, pageCount - 1)
+        scroller.forceFinished(true)
+        flinging = false
+        ty = -(pageTops[p] - pagePad) * zoom
+        clampTransform()
+        invalidate()
+        scheduleDetail()
+    }
+
+    fun setJumpRequest(page: Int, nonce: Int) {
+        if (nonce == handledJumpNonce) return
+        handledJumpNonce = nonce
+        scrollToPage(page)
     }
 
     // =====================================================================================
@@ -470,19 +502,37 @@ class DocumentView @JvmOverloads constructor(
         while (laser.isNotEmpty() && now - laser.first().t > LASER_FADE_MS) laser.removeFirst()
         val holding = mode == Mode.DRAW && activeTool == ToolMode.LASER
         if (laser.isEmpty() && !holding) return false
+        val n = laser.size
         val base = 6f * density
         val color = toolState.laserColorArgb
-        for (i in 1 until laser.size) {
-            val a = laser[i - 1]
-            val b = laser[i]
-            val f = (1f - (now - b.t).toFloat() / LASER_FADE_MS).coerceIn(0f, 1f)
-            if (f <= 0f) continue
-            strokeLaser(canvas, a, b, base * 3.2f, color, 0.10f * f)
-            strokeLaser(canvas, a, b, base * 2.0f, color, 0.22f * f)
-            strokeLaser(canvas, a, b, base * 1.2f, color, 0.55f * f)
-            strokeLaser(canvas, a, b, base * 0.5f, 0xFFFFFFFF.toInt(), 0.95f * f)
+
+        if (n >= 2) {
+            for (i in 0 until n) {
+                val p = laser[i]
+                laserX[i] = p.x
+                laserY[i] = p.y
+                laserT[i] = p.t
+            }
+            // The trail is split into a few contiguous chunks. Each chunk is ONE smooth path with a
+            // single alpha, so there are no overlapping round caps (which made the old trail look dashed).
+            val buckets = min(LASER_BUCKETS, n)
+            for (b in 0 until buckets) {
+                val from = b * n / buckets
+                val to = (b + 1) * n / buckets
+                if (to <= from) continue
+                val age = (now - laserT[to - 1]).toFloat() / LASER_FADE_MS
+                val f = (1f - age).coerceIn(0f, 1f)
+                if (f <= 0.01f) continue
+                val eased = f * f * (3f - 2f * f)
+                buildLaserPath(from, to, n)
+                strokeLaserPath(canvas, base * 3.2f, color, 0.10f * eased)
+                strokeLaserPath(canvas, base * 2.0f, color, 0.22f * eased)
+                strokeLaserPath(canvas, base * 1.2f, color, 0.55f * eased)
+                strokeLaserPath(canvas, base * 0.5f, 0xFFFFFFFF.toInt(), 0.95f * eased)
+            }
         }
-        if (holding && laser.isNotEmpty()) {
+
+        if (holding && n > 0) {
             val head = laser.last()
             laserPaint.style = Paint.Style.FILL
             laserPaint.color = color
@@ -498,12 +548,36 @@ class DocumentView @JvmOverloads constructor(
         return true
     }
 
-    private fun strokeLaser(canvas: Canvas, a: LaserPoint, b: LaserPoint, width: Float, color: Int, alpha: Float) {
+    /** Smooth path through pieces from..to-1 using midpoint quadratic segments, so chunks join seamlessly. */
+    private fun buildLaserPath(from: Int, to: Int, n: Int) {
+        val path = laserPath
+        path.rewind()
+        for (i in from until to) {
+            when {
+                i == 0 -> {
+                    path.moveTo(laserX[0], laserY[0])
+                    path.lineTo((laserX[0] + laserX[1]) / 2f, (laserY[0] + laserY[1]) / 2f)
+                }
+                i == n - 1 -> {
+                    if (i == from) path.moveTo((laserX[n - 2] + laserX[n - 1]) / 2f, (laserY[n - 2] + laserY[n - 1]) / 2f)
+                    path.lineTo(laserX[n - 1], laserY[n - 1])
+                }
+                else -> {
+                    if (i == from) path.moveTo((laserX[i - 1] + laserX[i]) / 2f, (laserY[i - 1] + laserY[i]) / 2f)
+                    path.quadTo(laserX[i], laserY[i], (laserX[i] + laserX[i + 1]) / 2f, (laserY[i] + laserY[i + 1]) / 2f)
+                }
+            }
+        }
+    }
+
+    private fun strokeLaserPath(canvas: Canvas, width: Float, color: Int, alpha: Float) {
         laserPaint.style = Paint.Style.STROKE
+        laserPaint.strokeCap = Paint.Cap.BUTT
+        laserPaint.strokeJoin = Paint.Join.ROUND
         laserPaint.strokeWidth = width
         laserPaint.color = color
         laserPaint.alpha = (alpha * 255f).toInt().coerceIn(0, 255)
-        canvas.drawLine(a.x, a.y, b.x, b.y, laserPaint)
+        canvas.drawPath(laserPath, laserPaint)
     }
 
     private fun drawEraserCursor(canvas: Canvas) {
@@ -785,6 +859,13 @@ class DocumentView @JvmOverloads constructor(
             Mode.DRAW -> if (id == activePointerId) finishDrawing(true)
             Mode.GESTURE -> {
                 val remaining = fingerIndices(event).filter { it != idx }
+                if (remaining.size < 2 && !gestureMoved &&
+                    event.eventTime - gestureStartTime < TWO_FINGER_TAP_MS &&
+                    SystemClock.uptimeMillis() - lastStylusTime < STYLUS_SESSION_MS
+                ) {
+                    gestureMoved = true
+                    listener?.onTwoFingerTap()
+                }
                 when {
                     remaining.size >= 2 -> if (computeGesture(event, idx)) setGestureBaseline()
                     remaining.size == 1 -> switchToScroll(event, remaining[0])
@@ -848,6 +929,11 @@ class DocumentView @JvmOverloads constructor(
         if (computeGesture(event, -1)) {
             mode = Mode.GESTURE
             setGestureBaseline()
+            gsCx = tmpCx
+            gsCy = tmpCy
+            gsSpan = tmpSpan
+            gestureStartTime = event.eventTime
+            gestureMoved = false
         } else {
             startScroll(event, event.actionIndex)
         }
@@ -880,6 +966,9 @@ class DocumentView @JvmOverloads constructor(
 
     private fun updateGesture(event: MotionEvent) {
         if (!computeGesture(event, -1)) return
+        if (hypot(tmpCx - gsCx, tmpCy - gsCy) > touchSlop * 1.5f || abs(tmpSpan - gsSpan) > touchSlop * 1.5f) {
+            gestureMoved = true
+        }
         if (gSpan > 1f) {
             val docXAtFocus = (gCx - tx) / zoom
             val docYAtFocus = (gCy - ty) / zoom
@@ -1026,7 +1115,7 @@ class DocumentView @JvmOverloads constructor(
 
     private fun addLaserPoint(x: Float, y: Float, time: Long) {
         laser.addLast(LaserPoint(x, y, time))
-        while (laser.size > 400) laser.removeFirst()
+        while (laser.size > LASER_MAX_POINTS) laser.removeFirst()
     }
 
     private fun updateLiveTape(x: Float, y: Float) {
@@ -1181,5 +1270,9 @@ class DocumentView @JvmOverloads constructor(
         const val MAX_TILE_PIXELS = 4_500_000L
         const val MIN_POINT_DIST = 0.5f
         const val MIN_TAPE_PX = 5f
+        const val LASER_MAX_POINTS = 400
+        const val LASER_BUCKETS = 14
+        const val TWO_FINGER_TAP_MS = 260L
+        const val STYLUS_SESSION_MS = 60_000L
     }
 }

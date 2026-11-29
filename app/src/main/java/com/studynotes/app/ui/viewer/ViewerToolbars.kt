@@ -33,6 +33,13 @@ import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.Redo
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Undo
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import kotlin.math.roundToInt
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -74,6 +81,7 @@ import com.studynotes.app.ui.theme.TapePalette
 fun ViewerTopBar(
     title: String,
     pageLabel: String,
+    onPageClick: () -> Unit,
     canUndo: Boolean,
     canRedo: Boolean,
     studyMode: Boolean,
@@ -104,7 +112,9 @@ fun ViewerTopBar(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 4.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onPageClick)
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
             ) {
                 Text(
                     text = title,
@@ -437,4 +447,59 @@ private fun SizeSlider(value: Float, range: ClosedFloatingPointRange<Float>, onC
             modifier = Modifier.weight(1f)
         )
     }
+}
+
+@Composable
+fun GoToPageDialog(
+    currentPage: Int,
+    pageCount: Int,
+    onDismiss: () -> Unit,
+    onGo: (Int) -> Unit
+) {
+    var text by remember { mutableStateOf((currentPage + 1).toString()) }
+    var sliderValue by remember { mutableStateOf((currentPage + 1).toFloat()) }
+    val parsed = text.toIntOrNull()
+    val valid = parsed != null && parsed in 1..pageCount
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.go_to_page)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { input ->
+                        val digits = input.filter { it.isDigit() }.take(5)
+                        text = digits
+                        digits.toIntOrNull()?.let { if (it in 1..pageCount) sliderValue = it.toFloat() }
+                    },
+                    label = { Text(stringResource(R.string.page_number)) },
+                    suffix = { Text("/ $pageCount") },
+                    singleLine = true,
+                    isError = text.isNotEmpty() && !valid,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = { if (valid) onGo((parsed ?: 1) - 1) }),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (pageCount > 1) {
+                    Slider(
+                        value = sliderValue.coerceIn(1f, pageCount.toFloat()),
+                        onValueChange = {
+                            sliderValue = it
+                            text = it.roundToInt().toString()
+                        },
+                        valueRange = 1f..pageCount.toFloat()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onGo((parsed ?: 1) - 1) }, enabled = valid) {
+                Text(stringResource(R.string.go))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        }
+    )
 }

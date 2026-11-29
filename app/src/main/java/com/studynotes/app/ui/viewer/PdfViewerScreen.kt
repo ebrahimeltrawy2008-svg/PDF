@@ -1,6 +1,15 @@
 package com.studynotes.app.ui.viewer
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.net.Uri
+import android.os.Build
+import android.view.WindowManager
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -89,6 +98,35 @@ fun PdfViewerScreen(
     var chromeVisible by rememberSaveable { mutableStateOf(true) }
     var dockExpanded by rememberSaveable { mutableStateOf(true) }
     var confirmClear by remember { mutableStateOf(false) }
+    var showGoTo by remember { mutableStateOf(false) }
+    var jumpPage by remember { mutableIntStateOf(0) }
+    var jumpNonce by remember { mutableIntStateOf(0) }
+
+    // Full screen while reading: hide status/navigation bars (swipe from an edge to peek) and keep the screen on.
+    val hostView = LocalView.current
+    DisposableEffect(hostView) {
+        val window = hostView.context.findActivity()?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, hostView) }
+        val previousBehavior = controller?.systemBarsBehavior
+        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (window != null && Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.also {
+                it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        onDispose {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+            if (previousBehavior != null) controller.systemBarsBehavior = previousBehavior
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (window != null && Build.VERSION.SDK_INT >= 28) {
+                window.attributes = window.attributes.also {
+                    it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                }
+            }
+        }
+    }
 
     val documentUri = document?.uriString
     LaunchedEffect(documentUri) {
@@ -178,6 +216,9 @@ fun PdfViewerScreen(
                     viewModel.eraseElements(page, removedStrokes, removedTapes, added)
                 },
                 onTapeTapped = viewModel::toggleTapeReveal,
+                jumpPage = jumpPage,
+                jumpNonce = jumpNonce,
+                onTwoFingerTap = { viewModel.undo(activePage) },
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -216,6 +257,7 @@ fun PdfViewerScreen(
                 ViewerTopBar(
                     title = document?.title.orEmpty(),
                     pageLabel = stringResource(R.string.page_indicator, currentPage + 1, pageCount),
+                    onPageClick = { if (pageCount > 0) showGoTo = true },
                     canUndo = activeState?.canUndo == true,
                     canRedo = activeState?.canRedo == true,
                     studyMode = toolState.studyMode,
@@ -274,6 +316,19 @@ fun PdfViewerScreen(
         }
     }
 
+    if (showGoTo && pageCount > 0) {
+        GoToPageDialog(
+            currentPage = currentPage,
+            pageCount = pageCount,
+            onDismiss = { showGoTo = false },
+            onGo = { page ->
+                jumpPage = page
+                jumpNonce++
+                showGoTo = false
+            }
+        )
+    }
+
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
@@ -305,4 +360,13 @@ fun PdfViewerScreen(
             confirmButton = {}
         )
     }
+}
+
+private fun Context.findActivity(): Activity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return null
 }
