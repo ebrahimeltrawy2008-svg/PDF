@@ -51,4 +51,35 @@
         <item quantity="one">%d page</item>
         <item quantity="other">%d pages</item>
     </plurals>
+    <string name="tool_ballpoint">Ballpoint</string>
+    <string name="tool_fountain">Fountain</string>
+    <string name="tool_highlighter">Highlighter</string>
+    <string name="tool_eraser">Eraser</string>
+    <string name="tool_laser">Laser</string>
+    <string name="tool_tape">Tape</string>
+    <string name="eraser_stroke">Whole stroke</string>
+    <string name="eraser_area">Area</string>
+    <string name="tape_striped">Striped</string>
+    <string name="width_label">Size</string>
+    <string name="undo">Undo</string>
+    <string name="redo">Redo</string>
+    <string name="study_mode">Study mode</string>
+    <string name="study_mode_hint">Tap a tape to reveal or hide it</string>
+    <string name="exit_study">Exit</string>
+    <string name="hide_all_tapes">Hide all</string>
+    <string name="export_pdf">Export annotated PDF</string>
+    <string name="exporting">Exporting…</string>
+    <string name="export_done">Annotated PDF saved</string>
+    <string name="export_failed">Couldn\'t export the PDF</string>
+    <string name="clear_page">Clear page</string>
+    <string name="clear_page_title">Clear this page?</string>
+    <string name="clear_page_message">All ink and tapes on this page will be removed. You can undo this.</string>
+    <string name="palm_rejection">Palm rejection</string>
+    <string name="hide_toolbars">Hide toolbars</string>
+    <string name="show_toolbars">Show toolbars</string>
+    <string name="collapse_tools">Collapse tools</string>
+    <string name="expand_tools">Expand tools</string>
+    <string name="page_indicator">%1$d / %2$d</string>
+    <string name="loading_pdf">Opening PDF…</string>
+    <string name="open_failed">Couldn\'t open this PDF</string>
 </resources>

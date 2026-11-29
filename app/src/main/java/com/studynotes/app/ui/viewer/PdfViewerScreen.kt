@@ -1,31 +1,67 @@
 package com.studynotes.app.ui.viewer
 
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.studynotes.app.R
+import com.studynotes.app.data.model.ToolMode
+import com.studynotes.app.pdf.PdfPageSource
+import com.studynotes.app.ui.components.GlassSurface
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PdfViewerScreen(
     documentId: Long,
@@ -35,59 +71,238 @@ fun PdfViewerScreen(
         factory = ViewerViewModel.factory(documentId)
     )
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
     val document by viewModel.document.collectAsStateWithLifecycle()
+    val pages by viewModel.pages.collectAsStateWithLifecycle()
+    val toolState by viewModel.toolState.collectAsStateWithLifecycle()
+    val revealed by viewModel.revealedTapeIds.collectAsStateWithLifecycle()
+    val exportState by viewModel.exportState.collectAsStateWithLifecycle()
+
+    var source by remember { mutableStateOf<PdfPageSource?>(null) }
+    var openFailed by remember { mutableStateOf(false) }
+    var initialPage by remember { mutableIntStateOf(0) }
+    var currentPage by remember { mutableIntStateOf(0) }
+    var activePage by remember { mutableIntStateOf(0) }
+    var chromeVisible by rememberSaveable { mutableStateOf(true) }
+    var dockExpanded by rememberSaveable { mutableStateOf(true) }
+    var confirmClear by remember { mutableStateOf(false) }
+
+    val documentUri = document?.uriString
+    LaunchedEffect(documentUri) {
+        val uriString = documentUri ?: return@LaunchedEffect
+        initialPage = viewModel.resolveInitialPage()
+        currentPage = initialPage
+        activePage = initialPage
+        val newSource = PdfPageSource(context.applicationContext, Uri.parse(uriString))
+        try {
+            if (newSource.open()) {
+                source = newSource
+            } else {
+                newSource.close()
+                openFailed = true
+            }
+        } catch (e: CancellationException) {
+            newSource.close()
+            throw e
+        }
+    }
+    DisposableEffect(source) {
+        val current = source
+        onDispose { current?.close() }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.flush() }
+    BackHandler(enabled = toolState.studyMode) { viewModel.setStudyMode(false) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri -> if (uri != null) viewModel.exportTo(context, uri) }
+
+    LaunchedEffect(exportState) {
+        val message = when (exportState) {
+            ExportState.Done -> context.getString(R.string.export_done)
+            is ExportState.Failed -> context.getString(R.string.export_failed)
+            else -> null
+        }
+        if (message != null) {
+            viewModel.dismissExportState()
+            scope.launch { snackbarHostState.showSnackbar(message) }
+        }
+    }
+
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val canvasBackground = MaterialTheme.colorScheme.surfaceContainerHighest.toArgb()
+    val pageTint = if (isDark) 0xFFE9E6DF.toInt() else 0xFFFFF9EC.toInt()
+    val pageCount = document?.pageCount ?: 0
+    val activeState = pages[activePage]
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = document?.title.orEmpty(),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.back)
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
-            )
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = {
+            SnackbarHost(snackbarHostState, modifier = Modifier.navigationBarsPadding().padding(bottom = 140.dp))
         }
-    ) { padding ->
+    ) { _ ->
         Box(
-            modifier = Modifier
+            Modifier
                 .fillMaxSize()
-                .padding(padding),
-            contentAlignment = Alignment.Center
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
         ) {
-            document?.let { doc ->
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            DrawingCanvas(
+                source = source,
+                initialPage = initialPage,
+                pages = pages,
+                toolState = toolState,
+                revealedTapeIds = revealed,
+                backgroundColor = canvasBackground,
+                pageTint = pageTint,
+                onVisiblePageChanged = { page ->
+                    currentPage = page
+                    activePage = page
+                    viewModel.onPageChanged(page)
+                },
+                onPageNeedsData = viewModel::loadPage,
+                onStrokeCommitted = { page, stroke ->
+                    activePage = page
+                    viewModel.addStroke(page, stroke)
+                },
+                onTapeCommitted = { page, tape ->
+                    activePage = page
+                    viewModel.addTape(page, tape)
+                },
+                onErased = { page, removedStrokes, removedTapes, added ->
+                    activePage = page
+                    viewModel.eraseElements(page, removedStrokes, removedTapes, added)
+                },
+                onTapeTapped = viewModel::toggleTapeReveal,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            when {
+                openFailed -> Text(
+                    text = stringResource(R.string.open_failed),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(32.dp)
+                )
+                source == null -> Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    CircularProgressIndicator()
                     Text(
-                        text = LocalPagesText(doc.pageCount),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = stringResource(R.string.viewer_last_page, doc.lastOpenedPage + 1),
+                        text = stringResource(R.string.loading_pdf),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp)
+                        modifier = Modifier.padding(top = 12.dp)
                     )
                 }
             }
+
+            AnimatedVisibility(
+                visible = chromeVisible,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding(),
+                enter = slideInVertically { -it } + fadeIn(),
+                exit = slideOutVertically { -it } + fadeOut()
+            ) {
+                ViewerTopBar(
+                    title = document?.title.orEmpty(),
+                    pageLabel = stringResource(R.string.page_indicator, currentPage + 1, pageCount),
+                    canUndo = activeState?.canUndo == true,
+                    canRedo = activeState?.canRedo == true,
+                    studyMode = toolState.studyMode,
+                    palmRejection = toolState.palmRejection,
+                    onBack = onBack,
+                    onUndo = { viewModel.undo(activePage) },
+                    onRedo = { viewModel.redo(activePage) },
+                    onToggleStudy = { viewModel.setStudyMode(!toolState.studyMode) },
+                    onExport = {
+                        val name = (document?.title ?: "document").replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                        exportLauncher.launch("$name-annotated.pdf")
+                    },
+                    onClearPage = { confirmClear = true },
+                    onTogglePalm = { viewModel.updateTool { it.copy(palmRejection = !it.palmRejection) } },
+                    onHideToolbars = { chromeVisible = false }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = !chromeVisible,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(12.dp),
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                GlassSurface(shape = CircleShape) {
+                    IconButton(onClick = { chromeVisible = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = stringResource(R.string.show_toolbars)
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = chromeVisible,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding(),
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut()
+            ) {
+                ToolDock(
+                    toolState = toolState,
+                    expanded = dockExpanded,
+                    onExpandedChange = { dockExpanded = it },
+                    onToolSelected = { mode: ToolMode -> viewModel.setToolMode(mode) },
+                    onToolUpdate = { transform -> viewModel.updateTool(transform) },
+                    onHideAllTapes = viewModel::hideAllTapes,
+                    onExitStudy = { viewModel.setStudyMode(false) }
+                )
+            }
         }
     }
-}
 
-@Composable
-private fun LocalPagesText(count: Int): String =
-    androidx.compose.ui.platform.LocalContext.current.resources
-        .getQuantityString(R.plurals.pages_count, count, count)
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text(stringResource(R.string.clear_page_title)) },
+            text = { Text(stringResource(R.string.clear_page_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.clearPage(activePage)
+                    confirmClear = false
+                }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text(stringResource(R.string.cancel)) }
+            }
+        )
+    }
+
+    val running = exportState as? ExportState.Running
+    if (running != null) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(stringResource(R.string.exporting)) },
+            text = {
+                LinearProgressIndicator(
+                    progress = { if (running.total > 0) running.done.toFloat() / running.total else 0f },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {}
+        )
+    }
+}

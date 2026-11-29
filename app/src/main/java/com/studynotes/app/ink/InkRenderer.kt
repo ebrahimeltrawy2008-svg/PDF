@@ -1,0 +1,263 @@
+package com.studynotes.app.ink
+
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import androidx.core.graphics.ColorUtils
+import com.studynotes.app.data.model.PenType
+import com.studynotes.app.data.model.StrokeData
+import com.studynotes.app.data.model.StrokePoint
+import com.studynotes.app.data.model.TapeData
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Draws ink and study tapes. Used by the on-screen view and by the PDF exporter, so everything here
+ * sticks to plain Canvas calls (no blend modes or mask filters) that PdfDocument canvases support.
+ * Stroke coordinates are normalized; [pageW] x [pageH] is the drawing surface in canvas units.
+ */
+class InkRenderer {
+
+    private class Built(val path: Path, val extra: Path?, val filled: Boolean)
+
+    private val cache = HashMap<String, Built>()
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val stripePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.BUTT
+    }
+    private val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val rect = RectF()
+
+    fun clearCache() {
+        cache.clear()
+    }
+
+    /** Highlighters first, then tapes, then pen ink. Tapes are fully opaque. */
+    fun drawAll(canvas: Canvas, strokes: List<StrokeData>, tapes: List<TapeData>, pageW: Float, pageH: Float) {
+        drawHighlighters(canvas, strokes, pageW, pageH)
+        drawTapes(canvas, tapes, pageW, pageH) { 1f }
+        drawPens(canvas, strokes, pageW, pageH)
+    }
+
+    fun drawHighlighters(canvas: Canvas, strokes: List<StrokeData>, pageW: Float, pageH: Float) {
+        for (s in strokes) if (s.tool == PenType.HIGHLIGHTER) drawStroke(canvas, s, pageW, pageH, true)
+    }
+
+    fun drawPens(canvas: Canvas, strokes: List<StrokeData>, pageW: Float, pageH: Float) {
+        for (s in strokes) if (s.tool != PenType.HIGHLIGHTER) drawStroke(canvas, s, pageW, pageH, true)
+    }
+
+    fun drawLive(canvas: Canvas, stroke: StrokeData, pageW: Float, pageH: Float) {
+        drawStroke(canvas, stroke, pageW, pageH, false)
+    }
+
+    fun drawTapes(
+        canvas: Canvas,
+        tapes: List<TapeData>,
+        pageW: Float,
+        pageH: Float,
+        alphaOf: (String) -> Float
+    ) {
+        if (tapes.isEmpty()) return
+        val unit = pageW / 1000f
+        for (tape in tapes) {
+            val alpha = alphaOf(tape.id).coerceIn(0f, 1f)
+            rect.set(tape.left * pageW, tape.top * pageH, tape.right * pageW, tape.bottom * pageH)
+            val opaque = tape.colorArgb or (0xFF shl 24)
+            if (alpha > 0.01f) {
+                fillPaint.color = opaque
+                fillPaint.alpha = (alpha * 255f).toInt()
+                canvas.drawRect(rect, fillPaint)
+                if (tape.striped) drawStripes(canvas, opaque, alpha, unit)
+            }
+            if (alpha < 0.99f) {
+                outlinePaint.color = opaque
+                outlinePaint.alpha = ((1f - alpha) * 210f).toInt()
+                outlinePaint.strokeWidth = max(1f, unit * 2f)
+                outlinePaint.pathEffect = DashPathEffect(floatArrayOf(unit * 10f, unit * 7f), 0f)
+                canvas.drawRect(rect, outlinePaint)
+                outlinePaint.pathEffect = null
+            }
+        }
+    }
+
+    private fun drawStripes(canvas: Canvas, baseColor: Int, alpha: Float, unit: Float) {
+        canvas.save()
+        canvas.clipRect(rect)
+        stripePaint.color = ColorUtils.blendARGB(baseColor, Color.WHITE, 0.4f)
+        stripePaint.alpha = (alpha * 255f).toInt()
+        stripePaint.strokeWidth = max(2f, unit * 7f)
+        val gap = max(4f, unit * 18f)
+        val h = rect.height()
+        var x = rect.left - h
+        var guard = 0
+        while (x < rect.right && guard < 4000) {
+            canvas.drawLine(x, rect.bottom, x + h, rect.top, stripePaint)
+            x += gap
+            guard++
+        }
+        canvas.restore()
+    }
+
+    private fun drawStroke(canvas: Canvas, s: StrokeData, pageW: Float, pageH: Float, useCache: Boolean) {
+        if (s.points.isEmpty()) return
+        val built = if (useCache) {
+            if (cache.size > MAX_CACHE) cache.clear()
+            cache.getOrPut(s.id) { build(s, pageW, pageH) }
+        } else {
+            build(s, pageW, pageH)
+        }
+        val color = colorFor(s)
+        if (built.filled) {
+            fillPaint.color = color
+            canvas.drawPath(built.path, fillPaint)
+            built.extra?.let { canvas.drawPath(it, fillPaint) }
+        } else {
+            strokePaint.color = color
+            strokePaint.strokeWidth = max(0.5f, s.width * pageW / 1000f)
+            strokePaint.strokeCap = if (s.tool == PenType.HIGHLIGHTER) Paint.Cap.BUTT else Paint.Cap.ROUND
+            canvas.drawPath(built.path, strokePaint)
+        }
+    }
+
+    private fun colorFor(s: StrokeData): Int =
+        if (s.tool == PenType.HIGHLIGHTER) (HIGHLIGHT_ALPHA shl 24) or (s.colorArgb and 0x00FFFFFF)
+        else s.colorArgb or (0xFF shl 24)
+
+    private fun build(s: StrokeData, pageW: Float, pageH: Float): Built {
+        val unit = pageW / 1000f
+        val widthPx = s.width * unit
+        val total = s.points.size
+        val xs = FloatArray(total)
+        val ys = FloatArray(total)
+        val kept = ArrayList<StrokePoint>(total)
+        var count = 0
+        for (i in 0 until total) {
+            val p = s.points[i]
+            val x = p.x * pageW
+            val y = p.y * pageH
+            if (count > 0) {
+                val d = hypot(x - xs[count - 1], y - ys[count - 1])
+                val isLast = i == total - 1
+                if (!isLast && d < MIN_DIST) continue
+                if (isLast && d == 0f) continue
+            }
+            xs[count] = x
+            ys[count] = y
+            kept.add(p)
+            count++
+        }
+        if (count == 0) return Built(Path(), null, false)
+        if (count == 1) {
+            val dot = Path()
+            dot.addCircle(xs[0], ys[0], max(widthPx / 2f, 0.5f), Path.Direction.CW)
+            return Built(dot, null, true)
+        }
+        return if (s.tool == PenType.FOUNTAIN) {
+            buildFountain(kept, xs, ys, count, widthPx, unit)
+        } else {
+            buildLine(xs, ys, count)
+        }
+    }
+
+    private fun buildLine(xs: FloatArray, ys: FloatArray, n: Int): Built {
+        val path = Path()
+        path.moveTo(xs[0], ys[0])
+        if (n == 2) {
+            path.lineTo(xs[1], ys[1])
+        } else {
+            for (i in 1 until n - 1) {
+                val mx = (xs[i] + xs[i + 1]) / 2f
+                val my = (ys[i] + ys[i + 1]) / 2f
+                path.quadTo(xs[i], ys[i], mx, my)
+            }
+            path.lineTo(xs[n - 1], ys[n - 1])
+        }
+        return Built(path, null, false)
+    }
+
+    /** Pressure and velocity sensitive outline, smoothed with quadratic Beziers. */
+    private fun buildFountain(
+        kept: List<StrokePoint>,
+        xs: FloatArray,
+        ys: FloatArray,
+        n: Int,
+        baseW: Float,
+        unit: Float
+    ): Built {
+        val w = FloatArray(n)
+        var previous = baseW * 0.6f
+        for (i in 0 until n) {
+            val pressure = kept[i].pressure.coerceIn(0.05f, 1f)
+            var speedFactor = 1f
+            if (i > 0 && kept[i].time != kept[i - 1].time) {
+                val dt = max(1L, kept[i].time - kept[i - 1].time).toFloat()
+                val speedUnits = hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]) / unit / dt
+                speedFactor = 1f - 0.5f * min(1f, speedUnits / 1.2f)
+            }
+            val target = baseW * (0.4f + 0.9f * pressure) * speedFactor
+            val taperIn = if (i < 3) 0.55f + 0.15f * i else 1f
+            previous = previous * 0.65f + target * taperIn * 0.35f
+            w[i] = max(0.4f, previous)
+        }
+        for (k in 0 until min(3, n)) {
+            w[n - 1 - k] = w[n - 1 - k] * (0.6f + 0.13f * k)
+        }
+
+        val lx = FloatArray(n)
+        val ly = FloatArray(n)
+        val rx = FloatArray(n)
+        val ry = FloatArray(n)
+        var nx = 0f
+        var ny = 1f
+        for (i in 0 until n) {
+            val a = max(0, i - 1)
+            val b = min(n - 1, i + 1)
+            val dx = xs[b] - xs[a]
+            val dy = ys[b] - ys[a]
+            val len = hypot(dx, dy)
+            if (len > 1e-4f) {
+                nx = -dy / len
+                ny = dx / len
+            }
+            val half = w[i] / 2f
+            lx[i] = xs[i] + nx * half
+            ly[i] = ys[i] + ny * half
+            rx[i] = xs[i] - nx * half
+            ry[i] = ys[i] - ny * half
+        }
+
+        val path = Path()
+        path.moveTo(lx[0], ly[0])
+        for (i in 1 until n - 1) {
+            path.quadTo(lx[i], ly[i], (lx[i] + lx[i + 1]) / 2f, (ly[i] + ly[i + 1]) / 2f)
+        }
+        path.lineTo(lx[n - 1], ly[n - 1])
+        path.lineTo(rx[n - 1], ry[n - 1])
+        for (i in n - 2 downTo 1) {
+            path.quadTo(rx[i], ry[i], (rx[i] + rx[i - 1]) / 2f, (ry[i] + ry[i - 1]) / 2f)
+        }
+        path.lineTo(rx[0], ry[0])
+        path.close()
+
+        val caps = Path()
+        caps.addCircle(xs[0], ys[0], w[0] / 2f, Path.Direction.CW)
+        caps.addCircle(xs[n - 1], ys[n - 1], w[n - 1] / 2f, Path.Direction.CW)
+        return Built(path, caps, true)
+    }
+
+    private companion object {
+        const val MIN_DIST = 0.35f
+        const val HIGHLIGHT_ALPHA = 0x66
+        const val MAX_CACHE = 4000
+    }
+}

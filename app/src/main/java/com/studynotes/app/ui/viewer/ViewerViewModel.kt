@@ -1,5 +1,7 @@
 package com.studynotes.app.ui.viewer
 
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewModelScope
@@ -15,6 +17,8 @@ import com.studynotes.app.data.model.StrokeData
 import com.studynotes.app.data.model.TapeData
 import com.studynotes.app.data.model.ToolMode
 import com.studynotes.app.data.model.ToolState
+import com.studynotes.app.pdf.PdfExporter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -149,6 +153,22 @@ class ViewerViewModel(
         }
     }
 
+    /** One undo step for the eraser: removes strokes/tapes and inserts the surviving stroke pieces. */
+    fun eraseElements(
+        pageIndex: Int,
+        removeStrokeIds: Set<String>,
+        removeTapeIds: Set<String>,
+        addStrokes: List<StrokeData>
+    ) {
+        if (removeStrokeIds.isEmpty() && removeTapeIds.isEmpty() && addStrokes.isEmpty()) return
+        edit(pageIndex) { strokes, tapes ->
+            PageSnapshot(
+                strokes.filterNot { it.id in removeStrokeIds } + addStrokes,
+                tapes.filterNot { it.id in removeTapeIds }
+            )
+        }
+    }
+
     fun clearPage(pageIndex: Int) {
         edit(pageIndex) { strokes, tapes ->
             if (strokes.isEmpty() && tapes.isEmpty()) null else PageSnapshot(emptyList(), emptyList())
@@ -210,6 +230,35 @@ class ViewerViewModel(
         if (changed) markDirty(pageIndex)
     }
 
+    // ---------- Export ----------
+
+    private val _exportState = MutableStateFlow<ExportState>(ExportState.Idle)
+    val exportState: StateFlow<ExportState> = _exportState.asStateFlow()
+
+    fun exportTo(context: Context, destination: Uri) {
+        if (_exportState.value is ExportState.Running) return
+        val doc = document.value ?: return
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            _exportState.value = ExportState.Running(0, doc.pageCount)
+            _exportState.value = try {
+                val annotations = snapshotAllAnnotations()
+                PdfExporter.export(appContext, Uri.parse(doc.uriString), annotations, destination) { done, total ->
+                    _exportState.value = ExportState.Running(done, total)
+                }
+                ExportState.Done
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ExportState.Failed(e.message)
+            }
+        }
+    }
+
+    fun dismissExportState() {
+        if (_exportState.value !is ExportState.Running) _exportState.value = ExportState.Idle
+    }
+
     // ---------- Persistence ----------
 
     private fun markDirty(pageIndex: Int) {
@@ -269,4 +318,11 @@ class ViewerViewModel(
             }
         }
     }
+}
+
+sealed interface ExportState {
+    data object Idle : ExportState
+    data class Running(val done: Int, val total: Int) : ExportState
+    data object Done : ExportState
+    data class Failed(val message: String?) : ExportState
 }

@@ -68,7 +68,7 @@ data class ToolState(
     val highlighterColorArgb: Int = 0xFFFFEB3B.toInt(),
     val highlighterWidth: Float = 18f,
     val eraserMode: EraserMode = EraserMode.STROKE,
-    val eraserWidth: Float = 12f,
+    val eraserWidth: Float = 36f,
     val laserColorArgb: Int = 0xFFFF1744.toInt(),
     val tapeColorArgb: Int = 0xFFE53935.toInt(),
     val tapeStriped: Boolean = false,

@@ -1,0 +1,1185 @@
+package com.studynotes.app.ui.viewer
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.graphics.RectF
+import android.os.SystemClock
+import android.util.AttributeSet
+import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.View
+import android.view.ViewConfiguration
+import android.widget.OverScroller
+import com.studynotes.app.data.model.EraserMode
+import com.studynotes.app.data.model.PageEditState
+import com.studynotes.app.data.model.PenType
+import com.studynotes.app.data.model.StrokeData
+import com.studynotes.app.data.model.StrokePoint
+import com.studynotes.app.data.model.TapeData
+import com.studynotes.app.data.model.ToolMode
+import com.studynotes.app.data.model.ToolState
+import com.studynotes.app.ink.EraserLogic
+import com.studynotes.app.ink.InkRenderer
+import com.studynotes.app.pdf.PdfPageSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * Continuous-scroll PDF canvas with pinch zoom, stylus/finger ink, eraser, laser pointer and study tape.
+ * Everything touch related lives here because MotionEvent exposes tool type and contact size,
+ * which palm rejection needs.
+ */
+class DocumentView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null
+) : View(context, attrs) {
+
+    interface Listener {
+        fun onVisiblePageChanged(page: Int)
+        fun onPageNeedsData(page: Int)
+        fun onStrokeCommitted(page: Int, stroke: StrokeData)
+        fun onTapeCommitted(page: Int, tape: TapeData)
+        fun onErased(page: Int, removedStrokeIds: Set<String>, removedTapeIds: Set<String>, addedStrokes: List<StrokeData>)
+        fun onTapeTapped(tapeId: String)
+    }
+
+    var listener: Listener? = null
+
+    // ---------- Internal types ----------
+
+    private enum class Mode { NONE, DRAW, SCROLL, GESTURE }
+    private enum class Kind { STYLUS, FINGER, PALM }
+
+    private class DetailTile(
+        val bitmap: Bitmap,
+        val zoom: Float,
+        val docLeft: Float,
+        val docTop: Float,
+        val docRight: Float,
+        val docBottom: Float
+    )
+
+    private class LaserPoint(val x: Float, val y: Float, val t: Long)
+
+    private class EraseSession(val page: Int, strokes: List<StrokeData>, tapes: List<TapeData>) {
+        val work = ArrayList(strokes)
+        val tapeWork = ArrayList(tapes)
+        val originalStrokeIds: Set<String> = strokes.mapTo(HashSet()) { it.id }
+        val removedStrokeIds = HashSet<String>()
+        val removedTapeIds = HashSet<String>()
+        val created = LinkedHashMap<String, StrokeData>()
+        var lastX = Float.NaN
+        var lastY = Float.NaN
+
+        fun markRemoved(id: String) {
+            if (id in originalStrokeIds) removedStrokeIds.add(id) else created.remove(id)
+        }
+    }
+
+    /** Keeps a just-committed edit on screen until the ViewModel state catches up. */
+    private class Pending(
+        val page: Int,
+        val base: PageEditState?,
+        val addStrokes: List<StrokeData>,
+        val addTapes: List<TapeData>,
+        val replaceStrokes: List<StrokeData>?,
+        val replaceTapes: List<TapeData>?
+    )
+
+    // ---------- Metrics ----------
+
+    private val density = resources.displayMetrics.density
+    private val pagePad = 12f * density
+    private val pageGap = 12f * density
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private val minFling = ViewConfiguration.get(context).scaledMinimumFlingVelocity.toFloat()
+    private val maxFling = ViewConfiguration.get(context).scaledMaximumFlingVelocity.toFloat()
+    private val palmThresholdPx = 0.7f * resources.displayMetrics.xdpi
+
+    // ---------- Document state ----------
+
+    private var scope = newScope()
+    private var source: PdfPageSource? = null
+    private var pageCount = 0
+    private var pageW = 0f
+    private var pageHeights = FloatArray(0)
+    private var pageTops = FloatArray(0)
+    private var docH = 0f
+    private var baseWidthPx = 0
+    private var pendingInitialPage = -1
+
+    private var zoom = 1f
+    private var tx = 0f
+    private var ty = 0f
+
+    private var pages: Map<Int, PageEditState> = emptyMap()
+    private var toolState = ToolState()
+    private var revealed: Set<String> = emptySet()
+    private var pending: Pending? = null
+    private var eraseSession: EraseSession? = null
+    private val requestedData = HashSet<Int>()
+    private var lastReportedPage = -1
+
+    private val ink = InkRenderer()
+    private val baseJobs = HashMap<Int, Job>()
+    private val detailJobs = HashMap<Int, Job>()
+    private val details = HashMap<Int, DetailTile>()
+
+    // ---------- Paints ----------
+
+    private var backgroundColor = 0xFFE6DCC4.toInt()
+    private val paperPaint = Paint().apply { color = 0xFFFFF9EC.toInt() }
+    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val laserPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val cursorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.5f * density
+    }
+    private val dst = RectF()
+    private val tile = RectF()
+
+    // ---------- Gesture state ----------
+
+    private val scroller = OverScroller(context)
+    private var flinging = false
+    private var velocityTracker: VelocityTracker? = null
+    private var mode = Mode.NONE
+    private var activePointerId = -1
+    private var drawingKind = Kind.FINGER
+    private val rejected = HashSet<Int>()
+    private var lastStylusTime = 0L
+    private var scrollLastX = 0f
+    private var scrollLastY = 0f
+    private var downX = 0f
+    private var downY = 0f
+    private var downTime = 0L
+    private var moved = false
+    private var gCx = 0f
+    private var gCy = 0f
+    private var gSpan = 0f
+    private var tmpCx = 0f
+    private var tmpCy = 0f
+    private var tmpSpan = 0f
+
+    // ---------- Drawing state ----------
+
+    private var activeTool = ToolMode.BALLPOINT
+    private var drawPage = -1
+    private val livePoints = ArrayList<StrokePoint>()
+    private var liveId = ""
+    private var liveStartTime = 0L
+    private var liveTape: TapeData? = null
+    private var tapeStartX = 0f
+    private var tapeStartY = 0f
+    private val laser = ArrayDeque<LaserPoint>()
+    private var cursorX = 0f
+    private var cursorY = 0f
+    private var cursorVisible = false
+
+    // ---------- Study tape animation ----------
+
+    private val tapeAlphas = HashMap<String, Float>()
+    private var frameDt = 16L
+    private var tapeAnimating = false
+    private var lastFrameTime = 0L
+    private val alphaOf: (String) -> Float = { id -> tapeAlpha(id) }
+
+    private val clearPending = Runnable {
+        pending = null
+        invalidate()
+    }
+    private val detailRunnable = Runnable { refreshDetails() }
+
+    // =====================================================================================
+    // Public API
+    // =====================================================================================
+
+    fun setColors(background: Int, pageTint: Int) {
+        backgroundColor = background
+        paperPaint.color = pageTint
+        bitmapPaint.colorFilter = PorterDuffColorFilter(pageTint, PorterDuff.Mode.MULTIPLY)
+        invalidate()
+    }
+
+    fun setToolState(state: ToolState) {
+        if (state == toolState) return
+        toolState = state
+        invalidate()
+    }
+
+    fun setRevealedTapes(ids: Set<String>) {
+        if (ids == revealed) return
+        revealed = ids
+        invalidate()
+    }
+
+    fun setPages(map: Map<Int, PageEditState>) {
+        pages = map
+        val p = pending
+        if (p != null && map[p.page] !== p.base) {
+            pending = null
+            removeCallbacks(clearPending)
+        }
+        invalidate()
+    }
+
+    fun setSource(newSource: PdfPageSource?, initialPage: Int) {
+        if (newSource === source) return
+        cancelJobs()
+        details.clear()
+        requestedData.clear()
+        tapeAlphas.clear()
+        source = newSource
+        pageCount = newSource?.pageCount ?: 0
+        pendingInitialPage = initialPage
+        zoom = 1f
+        tx = 0f
+        ty = 0f
+        lastReportedPage = -1
+        relayout()
+        invalidate()
+    }
+
+    // =====================================================================================
+    // Lifecycle
+    // =====================================================================================
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (!scope.isActive) scope = newScope()
+        invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelJobs()
+        removeCallbacks(detailRunnable)
+        removeCallbacks(clearPending)
+        scope.cancel()
+        super.onDetachedFromWindow()
+    }
+
+    private fun newScope() = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    private fun cancelJobs() {
+        baseJobs.values.forEach { it.cancel() }
+        baseJobs.clear()
+        detailJobs.values.forEach { it.cancel() }
+        detailJobs.clear()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        relayout()
+        invalidate()
+    }
+
+    // =====================================================================================
+    // Layout and transform
+    // =====================================================================================
+
+    private fun relayout() {
+        val src = source
+        val w = width
+        if (src == null || w <= 0 || pageCount == 0) {
+            pageW = 0f
+            pageHeights = FloatArray(0)
+            pageTops = FloatArray(0)
+            docH = 0f
+            return
+        }
+        val newPageW = max(1f, w - 2f * pagePad)
+        if (newPageW != pageW) {
+            ink.clearCache()
+            details.clear()
+        }
+        pageW = newPageW
+        pageHeights = FloatArray(pageCount) { i ->
+            val size = src.pageSize(i)
+            pageW * size.height / size.width
+        }
+        pageTops = FloatArray(pageCount)
+        var y = pagePad
+        for (i in 0 until pageCount) {
+            pageTops[i] = y
+            y += pageHeights[i] + pageGap
+        }
+        docH = y - pageGap + pagePad
+        baseWidthPx = (pageW * 1.25f).toInt().coerceIn(200, 2000)
+        if (pendingInitialPage >= 0) {
+            val p = pendingInitialPage.coerceIn(0, pageCount - 1)
+            pendingInitialPage = -1
+            zoom = 1f
+            tx = 0f
+            ty = -(pageTops[p] - pagePad)
+        }
+        clampTransform()
+    }
+
+    private fun clampTransform() {
+        zoom = zoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
+        val contentW = width * zoom
+        val contentH = docH * zoom
+        tx = if (contentW <= width) (width - contentW) / 2f else tx.coerceIn(width - contentW, 0f)
+        ty = if (contentH <= height) 0f else ty.coerceIn(height - contentH, 0f)
+    }
+
+    private fun docX(sx: Float) = (sx - tx) / zoom
+    private fun docY(sy: Float) = (sy - ty) / zoom
+
+    private fun pageIndexAtDocY(y: Float): Int {
+        if (pageCount == 0) return -1
+        var lo = 0
+        var hi = pageCount - 1
+        while (lo < hi) {
+            val mid = (lo + hi + 1) / 2
+            if (pageTops[mid] - pageGap / 2f <= y) lo = mid else hi = mid - 1
+        }
+        return lo
+    }
+
+    // =====================================================================================
+    // Drawing
+    // =====================================================================================
+
+    override fun onDraw(canvas: Canvas) {
+        canvas.drawColor(backgroundColor)
+        val src = source
+        if (src == null || pageCount == 0 || pageW <= 0f) return
+        val now = SystemClock.uptimeMillis()
+        frameDt = (now - lastFrameTime).coerceIn(0L, 64L)
+        lastFrameTime = now
+        tapeAnimating = false
+
+        val first = max(0, pageIndexAtDocY(-ty / zoom))
+        val last = max(first, pageIndexAtDocY((height - ty) / zoom))
+        for (i in first..last) drawPage(canvas, src, i)
+        manageBaseJobs(src, first, last)
+        reportVisiblePage()
+        val laserActive = drawLaser(canvas, now)
+        drawEraserCursor(canvas)
+        if (tapeAnimating || laserActive) postInvalidateOnAnimation()
+    }
+
+    private fun drawPage(canvas: Canvas, src: PdfPageSource, i: Int) {
+        val ph = pageHeights[i]
+        val sx = pagePad * zoom + tx
+        val sy = pageTops[i] * zoom + ty
+        val sw = pageW * zoom
+        val sh = ph * zoom
+        dst.set(sx, sy, sx + sw, sy + sh)
+        canvas.drawRect(dst, paperPaint)
+
+        val bitmap = src.cached(i, baseWidthPx)
+        if (bitmap != null) canvas.drawBitmap(bitmap, null, dst, bitmapPaint) else requestBase(src, i)
+
+        details[i]?.let { t ->
+            if (abs(t.zoom - zoom) <= t.zoom * 0.02f) {
+                tile.set(t.docLeft * zoom + tx, t.docTop * zoom + ty, t.docRight * zoom + tx, t.docBottom * zoom + ty)
+                canvas.drawBitmap(t.bitmap, null, tile, bitmapPaint)
+            }
+        }
+
+        val state = pages[i]
+        if (state == null || !state.loaded) requestData(i)
+        val strokes = effectiveStrokes(i, state)
+        val tapes = effectiveTapes(i, state)
+
+        canvas.save()
+        canvas.clipRect(dst)
+        canvas.translate(sx, sy)
+        canvas.scale(zoom, zoom)
+        ink.drawHighlighters(canvas, strokes, pageW, ph)
+        ink.drawTapes(canvas, tapes, pageW, ph, alphaOf)
+        ink.drawPens(canvas, strokes, pageW, ph)
+        if (mode == Mode.DRAW && drawPage == i) {
+            if (activeTool == ToolMode.BALLPOINT || activeTool == ToolMode.FOUNTAIN || activeTool == ToolMode.HIGHLIGHTER) {
+                if (livePoints.isNotEmpty()) ink.drawLive(canvas, liveStroke(), pageW, ph)
+            } else if (activeTool == ToolMode.TAPE) {
+                liveTape?.let { ink.drawTapes(canvas, listOf(it), pageW, ph) { 0.9f } }
+            }
+        }
+        canvas.restore()
+    }
+
+    private fun effectiveStrokes(i: Int, state: PageEditState?): List<StrokeData> {
+        val session = eraseSession
+        if (session != null && session.page == i) return session.work
+        val p = pending
+        if (p != null && p.page == i) return p.replaceStrokes ?: (state?.strokes.orEmpty() + p.addStrokes)
+        return state?.strokes ?: emptyList()
+    }
+
+    private fun effectiveTapes(i: Int, state: PageEditState?): List<TapeData> {
+        val session = eraseSession
+        if (session != null && session.page == i) return session.tapeWork
+        val p = pending
+        if (p != null && p.page == i) return p.replaceTapes ?: (state?.tapes.orEmpty() + p.addTapes)
+        return state?.tapes ?: emptyList()
+    }
+
+    private fun tapeAlpha(id: String): Float {
+        val target = if (toolState.studyMode && id in revealed) 0f else 1f
+        val current = tapeAlphas[id] ?: target
+        val step = frameDt / TAPE_ANIM_MS
+        val next = when {
+            current < target -> min(target, current + step)
+            current > target -> max(target, current - step)
+            else -> current
+        }
+        tapeAlphas[id] = next
+        if (next != target) tapeAnimating = true
+        return next * next * (3f - 2f * next)
+    }
+
+    private fun liveStroke(): StrokeData {
+        val tool = when (activeTool) {
+            ToolMode.FOUNTAIN -> PenType.FOUNTAIN
+            ToolMode.HIGHLIGHTER -> PenType.HIGHLIGHTER
+            else -> PenType.BALLPOINT
+        }
+        val highlighter = tool == PenType.HIGHLIGHTER
+        return StrokeData(
+            id = liveId,
+            tool = tool,
+            colorArgb = if (highlighter) toolState.highlighterColorArgb else toolState.penColorArgb,
+            width = if (highlighter) toolState.highlighterWidth else toolState.penWidth,
+            points = livePoints
+        )
+    }
+
+    private fun drawLaser(canvas: Canvas, now: Long): Boolean {
+        while (laser.isNotEmpty() && now - laser.first().t > LASER_FADE_MS) laser.removeFirst()
+        val holding = mode == Mode.DRAW && activeTool == ToolMode.LASER
+        if (laser.isEmpty() && !holding) return false
+        val base = 6f * density
+        val color = toolState.laserColorArgb
+        for (i in 1 until laser.size) {
+            val a = laser[i - 1]
+            val b = laser[i]
+            val f = (1f - (now - b.t).toFloat() / LASER_FADE_MS).coerceIn(0f, 1f)
+            if (f <= 0f) continue
+            strokeLaser(canvas, a, b, base * 3.2f, color, 0.10f * f)
+            strokeLaser(canvas, a, b, base * 2.0f, color, 0.22f * f)
+            strokeLaser(canvas, a, b, base * 1.2f, color, 0.55f * f)
+            strokeLaser(canvas, a, b, base * 0.5f, 0xFFFFFFFF.toInt(), 0.95f * f)
+        }
+        if (holding && laser.isNotEmpty()) {
+            val head = laser.last()
+            laserPaint.style = Paint.Style.FILL
+            laserPaint.color = color
+            laserPaint.alpha = 40
+            canvas.drawCircle(head.x, head.y, base * 2.2f, laserPaint)
+            laserPaint.alpha = 140
+            canvas.drawCircle(head.x, head.y, base * 1.1f, laserPaint)
+            laserPaint.color = 0xFFFFFFFF.toInt()
+            laserPaint.alpha = 235
+            canvas.drawCircle(head.x, head.y, base * 0.45f, laserPaint)
+            laserPaint.style = Paint.Style.STROKE
+        }
+        return true
+    }
+
+    private fun strokeLaser(canvas: Canvas, a: LaserPoint, b: LaserPoint, width: Float, color: Int, alpha: Float) {
+        laserPaint.style = Paint.Style.STROKE
+        laserPaint.strokeWidth = width
+        laserPaint.color = color
+        laserPaint.alpha = (alpha * 255f).toInt().coerceIn(0, 255)
+        canvas.drawLine(a.x, a.y, b.x, b.y, laserPaint)
+    }
+
+    private fun drawEraserCursor(canvas: Canvas) {
+        if (!cursorVisible) return
+        val radius = toolState.eraserWidth * (pageW / 1000f) / 2f * zoom
+        cursorPaint.color = 0xCC000000.toInt()
+        canvas.drawCircle(cursorX, cursorY, radius, cursorPaint)
+        cursorPaint.color = 0xCCFFFFFF.toInt()
+        canvas.drawCircle(cursorX, cursorY, radius - cursorPaint.strokeWidth, cursorPaint)
+    }
+
+    private fun reportVisiblePage() {
+        val center = pageIndexAtDocY((height / 2f - ty) / zoom)
+        if (center >= 0 && center != lastReportedPage) {
+            lastReportedPage = center
+            post { listener?.onVisiblePageChanged(center) }
+        }
+    }
+
+    private fun requestData(page: Int) {
+        if (requestedData.add(page)) post { listener?.onPageNeedsData(page) }
+    }
+
+    // =====================================================================================
+    // Bitmap jobs
+    // =====================================================================================
+
+    private fun requestBase(src: PdfPageSource, i: Int) {
+        if (baseJobs[i]?.isActive == true) return
+        val width = baseWidthPx
+        baseJobs[i] = scope.launch {
+            src.renderBase(i, width)
+            invalidate()
+        }
+    }
+
+    private fun manageBaseJobs(src: PdfPageSource, first: Int, last: Int) {
+        val iterator = baseJobs.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.key < first - 2 || entry.key > last + 2) {
+                entry.value.cancel()
+                iterator.remove()
+            } else if (!entry.value.isActive) {
+                iterator.remove()
+            }
+        }
+        val lo = max(0, first - 1)
+        val hi = min(pageCount - 1, last + 1)
+        for (p in lo..hi) {
+            if (src.cached(p, baseWidthPx) == null) requestBase(src, p)
+        }
+    }
+
+    private fun scheduleDetail() {
+        removeCallbacks(detailRunnable)
+        postDelayed(detailRunnable, 140L)
+    }
+
+    private fun refreshDetails() {
+        val src = source ?: return
+        if (pageW <= 0f || pageCount == 0) return
+        if (zoom < DETAIL_MIN_ZOOM) {
+            details.clear()
+            detailJobs.values.forEach { it.cancel() }
+            detailJobs.clear()
+            invalidate()
+            return
+        }
+        val first = max(0, pageIndexAtDocY(-ty / zoom))
+        val last = max(first, pageIndexAtDocY((height - ty) / zoom))
+        val tileIter = details.keys.iterator()
+        while (tileIter.hasNext()) {
+            val key = tileIter.next()
+            if (key < first - 1 || key > last + 1) tileIter.remove()
+        }
+        for (i in first..last) {
+            val sx = pagePad * zoom + tx
+            val sy = pageTops[i] * zoom + ty
+            val sw = pageW * zoom
+            val sh = pageHeights[i] * zoom
+            val visL = max(0f, -sx)
+            val visT = max(0f, -sy)
+            val visR = min(sw, width - sx)
+            val visB = min(sh, height - sy)
+            if (visR - visL < 8f || visB - visT < 8f) continue
+
+            val existing = details[i]
+            if (existing != null && abs(existing.zoom - zoom) <= existing.zoom * 0.02f) {
+                val tl = (existing.docLeft - pagePad) * zoom
+                val tt = (existing.docTop - pageTops[i]) * zoom
+                val tr = (existing.docRight - pagePad) * zoom
+                val tb = (existing.docBottom - pageTops[i]) * zoom
+                if (tl <= visL + 1f && tt <= visT + 1f && tr >= visR - 1f && tb >= visB - 1f) continue
+            }
+
+            val margin = 0.12f * max(width, height)
+            var l = max(0f, visL - margin).toInt()
+            var t = max(0f, visT - margin).toInt()
+            var r = min(sw, visR + margin).toInt()
+            var b = min(sh, visB + margin).toInt()
+            if ((r - l).toLong() * (b - t) > MAX_TILE_PIXELS) {
+                l = visL.toInt()
+                t = visT.toInt()
+                r = ceil(visR).toInt()
+                b = ceil(visB).toInt()
+            }
+            if (r - l < 2 || b - t < 2) continue
+
+            val zoomAt = zoom
+            val pageScreenW = sw
+            val left = l
+            val top = t
+            val right = r
+            val bottom = b
+            val pageTop = pageTops[i]
+            detailJobs[i]?.cancel()
+            detailJobs[i] = scope.launch {
+                val bmp = src.renderRegion(i, pageScreenW, left, top, right - left, bottom - top) ?: return@launch
+                if (source !== src || abs(zoom - zoomAt) > zoomAt * 0.02f) return@launch
+                details[i] = DetailTile(
+                    bitmap = bmp,
+                    zoom = zoomAt,
+                    docLeft = pagePad + left / zoomAt,
+                    docTop = pageTop + top / zoomAt,
+                    docRight = pagePad + right / zoomAt,
+                    docBottom = pageTop + bottom / zoomAt
+                )
+                invalidate()
+            }
+        }
+    }
+
+    // =====================================================================================
+    // Touch handling
+    // =====================================================================================
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                onFirstPointerDown(event)
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> onExtraPointerDown(event)
+            MotionEvent.ACTION_MOVE -> onMove(event)
+            MotionEvent.ACTION_POINTER_UP -> onExtraPointerUp(event)
+            MotionEvent.ACTION_UP -> onUp(event, false)
+            MotionEvent.ACTION_CANCEL -> onUp(event, true)
+        }
+        return true
+    }
+
+    override fun onHoverEvent(event: MotionEvent): Boolean {
+        val type = event.getToolType(0)
+        if (type == MotionEvent.TOOL_TYPE_STYLUS || type == MotionEvent.TOOL_TYPE_ERASER) {
+            lastStylusTime = SystemClock.uptimeMillis()
+        }
+        return super.onHoverEvent(event)
+    }
+
+    private fun classify(event: MotionEvent, index: Int): Kind {
+        return when (event.getToolType(index)) {
+            MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.TOOL_TYPE_ERASER, MotionEvent.TOOL_TYPE_MOUSE -> {
+                lastStylusTime = SystemClock.uptimeMillis()
+                Kind.STYLUS
+            }
+            else -> if (toolState.palmRejection && event.getTouchMajor(index) > palmThresholdPx) Kind.PALM else Kind.FINGER
+        }
+    }
+
+    private fun canDraw(kind: Kind): Boolean {
+        if (toolState.studyMode) return false
+        return when (kind) {
+            Kind.STYLUS -> true
+            Kind.PALM -> false
+            Kind.FINGER -> !toolState.palmRejection || SystemClock.uptimeMillis() - lastStylusTime > STYLUS_GRACE_MS
+        }
+    }
+
+    private fun fingerIndices(event: MotionEvent): List<Int> {
+        val out = ArrayList<Int>(event.pointerCount)
+        for (i in 0 until event.pointerCount) {
+            if (event.getPointerId(i) !in rejected && event.getToolType(i) == MotionEvent.TOOL_TYPE_FINGER) out.add(i)
+        }
+        return out
+    }
+
+    private fun onFirstPointerDown(event: MotionEvent) {
+        if (mode == Mode.DRAW) cancelDrawing()
+        scroller.forceFinished(true)
+        flinging = false
+        removeCallbacks(detailRunnable)
+        rejected.clear()
+        velocityTracker?.recycle()
+        velocityTracker = VelocityTracker.obtain().also { it.addMovement(event) }
+        mode = Mode.NONE
+        val id = event.getPointerId(0)
+        val kind = classify(event, 0)
+        if (kind == Kind.PALM) {
+            rejected.add(id)
+            return
+        }
+        if (canDraw(kind)) startDrawing(event, 0, kind) else startScroll(event, 0)
+    }
+
+    private fun onExtraPointerDown(event: MotionEvent) {
+        val idx = event.actionIndex
+        val id = event.getPointerId(idx)
+        val kind = classify(event, idx)
+        if (kind == Kind.PALM) {
+            rejected.add(id)
+            return
+        }
+        when (mode) {
+            Mode.DRAW -> when {
+                kind == Kind.STYLUS && drawingKind != Kind.STYLUS -> {
+                    cancelDrawing()
+                    if (canDraw(kind)) startDrawing(event, idx, kind) else startScroll(event, idx)
+                }
+                kind == Kind.FINGER && drawingKind != Kind.STYLUS -> {
+                    cancelDrawing()
+                    startGesture(event)
+                }
+                else -> rejected.add(id)
+            }
+            Mode.NONE -> when {
+                kind == Kind.STYLUS -> if (canDraw(kind)) startDrawing(event, idx, kind) else startScroll(event, idx)
+                fingerIndices(event).size >= 2 -> startGesture(event)
+                canDraw(kind) -> startDrawing(event, idx, kind)
+                else -> startScroll(event, idx)
+            }
+            Mode.SCROLL -> if (kind == Kind.FINGER && fingerIndices(event).size >= 2) startGesture(event) else rejected.add(id)
+            Mode.GESTURE -> if (kind == Kind.FINGER) computeGesture(event, -1).also { if (it) setGestureBaseline() } else rejected.add(id)
+        }
+    }
+
+    private fun onMove(event: MotionEvent) {
+        when (mode) {
+            Mode.DRAW -> {
+                val idx = event.findPointerIndex(activePointerId)
+                if (idx < 0) return
+                for (h in 0 until event.historySize) {
+                    handleDrawSample(
+                        event.getHistoricalX(idx, h),
+                        event.getHistoricalY(idx, h),
+                        event.getHistoricalPressure(idx, h),
+                        event.getHistoricalEventTime(h)
+                    )
+                }
+                handleDrawSample(event.getX(idx), event.getY(idx), event.getPressure(idx), event.eventTime)
+                invalidate()
+            }
+            Mode.SCROLL -> {
+                velocityTracker?.addMovement(event)
+                val idx = event.findPointerIndex(activePointerId)
+                if (idx < 0) return
+                val x = event.getX(idx)
+                val y = event.getY(idx)
+                if (!moved && hypot(x - downX, y - downY) > touchSlop) moved = true
+                if (moved) {
+                    tx += x - scrollLastX
+                    ty += y - scrollLastY
+                    clampTransform()
+                    invalidate()
+                }
+                scrollLastX = x
+                scrollLastY = y
+            }
+            Mode.GESTURE -> updateGesture(event)
+            Mode.NONE -> Unit
+        }
+    }
+
+    private fun onExtraPointerUp(event: MotionEvent) {
+        val idx = event.actionIndex
+        val id = event.getPointerId(idx)
+        if (rejected.remove(id)) return
+        when (mode) {
+            Mode.DRAW -> if (id == activePointerId) finishDrawing(true)
+            Mode.GESTURE -> {
+                val remaining = fingerIndices(event).filter { it != idx }
+                when {
+                    remaining.size >= 2 -> if (computeGesture(event, idx)) setGestureBaseline()
+                    remaining.size == 1 -> switchToScroll(event, remaining[0])
+                    else -> mode = Mode.NONE
+                }
+            }
+            Mode.SCROLL -> if (id == activePointerId) {
+                val remaining = fingerIndices(event).filter { it != idx }
+                if (remaining.isNotEmpty()) switchToScroll(event, remaining[0]) else mode = Mode.NONE
+            }
+            Mode.NONE -> Unit
+        }
+    }
+
+    private fun onUp(event: MotionEvent, cancelled: Boolean) {
+        when (mode) {
+            Mode.DRAW -> finishDrawing(!cancelled)
+            Mode.SCROLL -> if (!cancelled) {
+                velocityTracker?.addMovement(event)
+                if (!moved && event.eventTime - downTime < TAP_TIMEOUT_MS) {
+                    handleTap(downX, downY)
+                } else {
+                    velocityTracker?.computeCurrentVelocity(1000, maxFling)
+                    fling(velocityTracker?.xVelocity ?: 0f, velocityTracker?.yVelocity ?: 0f)
+                }
+            }
+            else -> Unit
+        }
+        mode = Mode.NONE
+        activePointerId = -1
+        rejected.clear()
+        velocityTracker?.recycle()
+        velocityTracker = null
+        if (!flinging) scheduleDetail()
+    }
+
+    // ---------- Scroll / fling / zoom ----------
+
+    private fun startScroll(event: MotionEvent, idx: Int) {
+        mode = Mode.SCROLL
+        activePointerId = event.getPointerId(idx)
+        scrollLastX = event.getX(idx)
+        scrollLastY = event.getY(idx)
+        downX = scrollLastX
+        downY = scrollLastY
+        downTime = event.eventTime
+        moved = false
+    }
+
+    private fun switchToScroll(event: MotionEvent, idx: Int) {
+        mode = Mode.SCROLL
+        activePointerId = event.getPointerId(idx)
+        scrollLastX = event.getX(idx)
+        scrollLastY = event.getY(idx)
+        moved = true
+    }
+
+    private fun startGesture(event: MotionEvent) {
+        scroller.forceFinished(true)
+        flinging = false
+        if (computeGesture(event, -1)) {
+            mode = Mode.GESTURE
+            setGestureBaseline()
+        } else {
+            startScroll(event, event.actionIndex)
+        }
+    }
+
+    private fun computeGesture(event: MotionEvent, exclude: Int): Boolean {
+        val indices = fingerIndices(event).filter { it != exclude }
+        if (indices.size < 2) return false
+        var sx = 0f
+        var sy = 0f
+        for (i in indices) {
+            sx += event.getX(i)
+            sy += event.getY(i)
+        }
+        val cx = sx / indices.size
+        val cy = sy / indices.size
+        var d = 0f
+        for (i in indices) d += hypot(event.getX(i) - cx, event.getY(i) - cy)
+        tmpCx = cx
+        tmpCy = cy
+        tmpSpan = d / indices.size
+        return true
+    }
+
+    private fun setGestureBaseline() {
+        gCx = tmpCx
+        gCy = tmpCy
+        gSpan = tmpSpan
+    }
+
+    private fun updateGesture(event: MotionEvent) {
+        if (!computeGesture(event, -1)) return
+        if (gSpan > 1f) {
+            val docXAtFocus = (gCx - tx) / zoom
+            val docYAtFocus = (gCy - ty) / zoom
+            zoom = (zoom * tmpSpan / gSpan).coerceIn(MIN_ZOOM, MAX_ZOOM)
+            tx = tmpCx - docXAtFocus * zoom
+            ty = tmpCy - docYAtFocus * zoom
+        } else {
+            tx += tmpCx - gCx
+            ty += tmpCy - gCy
+        }
+        clampTransform()
+        setGestureBaseline()
+        invalidate()
+    }
+
+    private fun fling(vx: Float, vy: Float) {
+        if (hypot(vx, vy) < minFling) return
+        val contentW = width * zoom
+        val contentH = docH * zoom
+        val minX = if (contentW <= width) ((width - contentW) / 2f).roundToInt() else (width - contentW).roundToInt()
+        val maxX = if (contentW <= width) minX else 0
+        val minY = if (contentH <= height) 0 else (height - contentH).roundToInt()
+        scroller.fling(tx.roundToInt(), ty.roundToInt(), vx.roundToInt(), vy.roundToInt(), minX, maxX, minY, 0)
+        flinging = true
+        postInvalidateOnAnimation()
+    }
+
+    override fun computeScroll() {
+        if (scroller.computeScrollOffset()) {
+            tx = scroller.currX.toFloat()
+            ty = scroller.currY.toFloat()
+            clampTransform()
+            postInvalidateOnAnimation()
+        } else if (flinging) {
+            flinging = false
+            scheduleDetail()
+        }
+    }
+
+    private fun handleTap(x: Float, y: Float) {
+        if (!toolState.studyMode) return
+        val dy = docY(y)
+        val page = pageIndexAtDocY(dy)
+        if (page < 0) return
+        val nx = (docX(x) - pagePad) / pageW
+        val ny = (dy - pageTops[page]) / pageHeights[page]
+        val tapes = pages[page]?.tapes ?: return
+        val hit = tapes.lastOrNull { nx in it.left..it.right && ny in it.top..it.bottom }
+        if (hit != null) listener?.onTapeTapped(hit.id)
+    }
+
+    // ---------- Drawing gestures ----------
+
+    private fun startDrawing(event: MotionEvent, idx: Int, kind: Kind) {
+        val x = event.getX(idx)
+        val y = event.getY(idx)
+        val tool = if (event.getToolType(idx) == MotionEvent.TOOL_TYPE_ERASER) ToolMode.ERASER else toolState.mode
+        scroller.forceFinished(true)
+        flinging = false
+
+        if (tool == ToolMode.LASER) {
+            activeTool = tool
+            drawingKind = kind
+            activePointerId = event.getPointerId(idx)
+            mode = Mode.DRAW
+            drawPage = -1
+            addLaserPoint(x, y, event.eventTime)
+            invalidate()
+            return
+        }
+
+        val page = pageIndexAtDocY(docY(y))
+        val state = if (page >= 0) pages[page] else null
+        if (page < 0 || state == null || !state.loaded) {
+            if (page >= 0) requestData(page)
+            startScroll(event, idx)
+            return
+        }
+
+        activeTool = tool
+        drawingKind = kind
+        activePointerId = event.getPointerId(idx)
+        drawPage = page
+        mode = Mode.DRAW
+
+        when (tool) {
+            ToolMode.BALLPOINT, ToolMode.FOUNTAIN, ToolMode.HIGHLIGHTER -> {
+                livePoints.clear()
+                liveId = UUID.randomUUID().toString()
+                liveStartTime = event.eventTime
+                addPenPoint(x, y, event.getPressure(idx), event.eventTime)
+            }
+            ToolMode.ERASER -> {
+                eraseSession = EraseSession(page, state.strokes, state.tapes)
+                cursorVisible = true
+                cursorX = x
+                cursorY = y
+                eraseTo(x, y)
+            }
+            ToolMode.TAPE -> {
+                val n = toNormalized(x, y, page)
+                tapeStartX = n.first
+                tapeStartY = n.second
+                liveTape = null
+            }
+            ToolMode.LASER -> Unit
+        }
+        invalidate()
+    }
+
+    private fun handleDrawSample(x: Float, y: Float, pressure: Float, time: Long) {
+        when (activeTool) {
+            ToolMode.LASER -> addLaserPoint(x, y, time)
+            ToolMode.ERASER -> {
+                cursorX = x
+                cursorY = y
+                eraseTo(x, y)
+            }
+            ToolMode.TAPE -> updateLiveTape(x, y)
+            else -> addPenPoint(x, y, pressure, time)
+        }
+    }
+
+    private fun toNormalized(sx: Float, sy: Float, page: Int): Pair<Float, Float> {
+        val px = docX(sx) - pagePad
+        val py = docY(sy) - pageTops[page]
+        return Pair(px / pageW, py / pageHeights[page])
+    }
+
+    private fun addPenPoint(x: Float, y: Float, pressure: Float, time: Long) {
+        val page = drawPage
+        if (page < 0) return
+        val px = docX(x) - pagePad
+        val py = docY(y) - pageTops[page]
+        val ph = pageHeights[page]
+        val last = livePoints.lastOrNull()
+        if (last != null) {
+            val d = hypot(px - last.x * pageW, py - last.y * ph)
+            if (d < MIN_POINT_DIST / zoom) return
+        }
+        val p = if (drawingKind == Kind.STYLUS) pressure.coerceIn(0.05f, 1f) else 0.6f
+        livePoints.add(StrokePoint(px / pageW, py / ph, p, max(0L, time - liveStartTime)))
+    }
+
+    private fun addLaserPoint(x: Float, y: Float, time: Long) {
+        laser.addLast(LaserPoint(x, y, time))
+        while (laser.size > 400) laser.removeFirst()
+    }
+
+    private fun updateLiveTape(x: Float, y: Float) {
+        val page = drawPage
+        if (page < 0) return
+        val n = toNormalized(x, y, page)
+        val cx = n.first.coerceIn(0f, 1f)
+        val cy = n.second.coerceIn(0f, 1f)
+        val sx = tapeStartX.coerceIn(0f, 1f)
+        val sy = tapeStartY.coerceIn(0f, 1f)
+        liveTape = TapeData(
+            id = liveTape?.id ?: UUID.randomUUID().toString(),
+            left = min(sx, cx),
+            top = min(sy, cy),
+            right = max(sx, cx),
+            bottom = max(sy, cy),
+            colorArgb = toolState.tapeColorArgb,
+            striped = toolState.tapeStriped
+        )
+    }
+
+    private fun eraseTo(x: Float, y: Float) {
+        val session = eraseSession ?: return
+        val px = docX(x) - pagePad
+        val py = docY(y) - pageTops[session.page]
+        val radius = toolState.eraserWidth * (pageW / 1000f) / 2f
+        if (session.lastX.isNaN()) {
+            applyEraser(session, px, py, radius)
+        } else {
+            val dist = hypot(px - session.lastX, py - session.lastY)
+            val step = max(radius * 0.5f, 2f)
+            val steps = max(1, ceil(dist / step).toInt())
+            for (k in 1..steps) {
+                val t = k.toFloat() / steps
+                applyEraser(
+                    session,
+                    session.lastX + (px - session.lastX) * t,
+                    session.lastY + (py - session.lastY) * t,
+                    radius
+                )
+            }
+        }
+        session.lastX = px
+        session.lastY = py
+    }
+
+    private fun applyEraser(session: EraseSession, px: Float, py: Float, radius: Float) {
+        val ph = pageHeights[session.page]
+        val unit = pageW / 1000f
+        if (toolState.eraserMode == EraserMode.STROKE) {
+            val iterator = session.work.listIterator()
+            while (iterator.hasNext()) {
+                val stroke = iterator.next()
+                if (EraserLogic.strokeHit(stroke, px, py, radius, pageW, ph, unit)) {
+                    iterator.remove()
+                    session.markRemoved(stroke.id)
+                }
+            }
+        } else {
+            var i = 0
+            while (i < session.work.size) {
+                val stroke = session.work[i]
+                val pieces = EraserLogic.erase(stroke, px, py, radius, pageW, ph, unit)
+                if (pieces == null) {
+                    i++
+                } else {
+                    session.work.removeAt(i)
+                    session.work.addAll(i, pieces)
+                    session.markRemoved(stroke.id)
+                    pieces.forEach { session.created[it.id] = it }
+                    i += pieces.size
+                }
+            }
+        }
+        val nx = px / pageW
+        val ny = py / ph
+        val tapeIterator = session.tapeWork.listIterator()
+        while (tapeIterator.hasNext()) {
+            val tape = tapeIterator.next()
+            if (nx in tape.left..tape.right && ny in tape.top..tape.bottom) {
+                tapeIterator.remove()
+                session.removedTapeIds.add(tape.id)
+            }
+        }
+    }
+
+    private fun finishDrawing(commit: Boolean) {
+        val page = drawPage
+        when (activeTool) {
+            ToolMode.BALLPOINT, ToolMode.FOUNTAIN, ToolMode.HIGHLIGHTER -> {
+                if (commit && page >= 0 && livePoints.isNotEmpty()) {
+                    val stroke = liveStroke().copy(points = ArrayList(livePoints))
+                    setPending(Pending(page, pages[page], listOf(stroke), emptyList(), null, null))
+                    listener?.onStrokeCommitted(page, stroke)
+                }
+                livePoints.clear()
+            }
+            ToolMode.ERASER -> {
+                val session = eraseSession
+                if (commit && session != null &&
+                    (session.removedStrokeIds.isNotEmpty() || session.removedTapeIds.isNotEmpty() || session.created.isNotEmpty())
+                ) {
+                    setPending(
+                        Pending(session.page, pages[session.page], emptyList(), emptyList(), ArrayList(session.work), ArrayList(session.tapeWork))
+                    )
+                    listener?.onErased(
+                        session.page,
+                        HashSet(session.removedStrokeIds),
+                        HashSet(session.removedTapeIds),
+                        session.created.values.toList()
+                    )
+                }
+                eraseSession = null
+                cursorVisible = false
+            }
+            ToolMode.TAPE -> {
+                val tape = liveTape
+                if (commit && page >= 0 && tape != null &&
+                    (tape.right - tape.left) * pageW >= MIN_TAPE_PX && (tape.bottom - tape.top) * pageHeights[page] >= MIN_TAPE_PX
+                ) {
+                    setPending(Pending(page, pages[page], emptyList(), listOf(tape), null, null))
+                    listener?.onTapeCommitted(page, tape)
+                }
+                liveTape = null
+            }
+            ToolMode.LASER -> Unit
+        }
+        mode = Mode.NONE
+        activePointerId = -1
+        drawPage = -1
+        invalidate()
+    }
+
+    private fun cancelDrawing() {
+        finishDrawing(false)
+    }
+
+    private fun setPending(p: Pending) {
+        pending = p
+        removeCallbacks(clearPending)
+        postDelayed(clearPending, 500L)
+    }
+
+    private companion object {
+        const val MIN_ZOOM = 1f
+        const val MAX_ZOOM = 6f
+        const val STYLUS_GRACE_MS = 1200L
+        const val LASER_FADE_MS = 1500L
+        const val TAPE_ANIM_MS = 220f
+        const val TAP_TIMEOUT_MS = 300L
+        const val DETAIL_MIN_ZOOM = 1.2f
+        const val MAX_TILE_PIXELS = 4_500_000L
+        const val MIN_POINT_DIST = 0.5f
+        const val MIN_TAPE_PX = 5f
+    }
+}

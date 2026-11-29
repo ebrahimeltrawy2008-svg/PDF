@@ -55,4 +55,35 @@
         <item quantity="many">%d صفحة</item>
         <item quantity="other">%d صفحة</item>
     </plurals>
+    <string name="tool_ballpoint">حبر جاف</string>
+    <string name="tool_fountain">قلم حبر</string>
+    <string name="tool_highlighter">تمييز</string>
+    <string name="tool_eraser">ممحاة</string>
+    <string name="tool_laser">ليزر</string>
+    <string name="tool_tape">شريط</string>
+    <string name="eraser_stroke">خط كامل</string>
+    <string name="eraser_area">منطقة</string>
+    <string name="tape_striped">مخطط</string>
+    <string name="width_label">الحجم</string>
+    <string name="undo">تراجع</string>
+    <string name="redo">إعادة</string>
+    <string name="study_mode">وضع المذاكرة</string>
+    <string name="study_mode_hint">المس شريطًا لإظهاره أو إخفائه</string>
+    <string name="exit_study">خروج</string>
+    <string name="hide_all_tapes">إخفاء الكل</string>
+    <string name="export_pdf">تصدير PDF مع التعليقات</string>
+    <string name="exporting">جارٍ التصدير…</string>
+    <string name="export_done">تم حفظ ملف PDF المعلَّم</string>
+    <string name="export_failed">تعذّر تصدير ملف PDF</string>
+    <string name="clear_page">مسح الصفحة</string>
+    <string name="clear_page_title">مسح هذه الصفحة؟</string>
+    <string name="clear_page_message">سيتم حذف كل الكتابة والأشرطة في هذه الصفحة. يمكنك التراجع عن ذلك.</string>
+    <string name="palm_rejection">تجاهل لمس راحة اليد</string>
+    <string name="hide_toolbars">إخفاء الأشرطة</string>
+    <string name="show_toolbars">إظهار الأشرطة</string>
+    <string name="collapse_tools">طي الأدوات</string>
+    <string name="expand_tools">توسيع الأدوات</string>
+    <string name="page_indicator">%1$d / %2$d</string>
+    <string name="loading_pdf">جارٍ فتح الملف…</string>
+    <string name="open_failed">تعذّر فتح ملف PDF هذا</string>
 </resources>
