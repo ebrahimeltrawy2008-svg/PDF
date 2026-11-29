@@ -8,7 +8,7 @@ enum class ViewMode { GRID, LIST }
 
 enum class EraserMode { STROKE, AREA }
 
-enum class ToolMode { BALLPOINT, FOUNTAIN, HIGHLIGHTER, ERASER, LASER, TAPE }
+enum class ToolMode { BALLPOINT, FOUNTAIN, HIGHLIGHTER, ERASER, LASER, TAPE, TEXT, HAND }
 
 /** Coordinates are normalized to the page: x and y are in 0..1 (fraction of page width/height). */
 data class StrokePoint(
@@ -38,21 +38,38 @@ data class TapeData(
     val striped: Boolean = false
 )
 
+/**
+ * A text box. [x], [y] and [width] are normalized to the page; [size] is the font size in page units
+ * where the full page width equals 1000 units.
+ */
+data class TextData(
+    val id: String = UUID.randomUUID().toString(),
+    val x: Float,
+    val y: Float,
+    val width: Float,
+    val text: String,
+    val colorArgb: Int,
+    val size: Float
+)
+
 data class PageAnnotations(
     val strokes: List<StrokeData> = emptyList(),
-    val tapes: List<TapeData> = emptyList()
+    val tapes: List<TapeData> = emptyList(),
+    val texts: List<TextData> = emptyList()
 ) {
-    val isEmpty: Boolean get() = strokes.isEmpty() && tapes.isEmpty()
+    val isEmpty: Boolean get() = strokes.isEmpty() && tapes.isEmpty() && texts.isEmpty()
 }
 
 data class PageSnapshot(
     val strokes: List<StrokeData>,
-    val tapes: List<TapeData>
+    val tapes: List<TapeData>,
+    val texts: List<TextData>
 )
 
 data class PageEditState(
     val strokes: List<StrokeData> = emptyList(),
     val tapes: List<TapeData> = emptyList(),
+    val texts: List<TextData> = emptyList(),
     val undoStack: List<PageSnapshot> = emptyList(),
     val redoStack: List<PageSnapshot> = emptyList(),
     val loaded: Boolean = false
@@ -64,14 +81,16 @@ data class PageEditState(
 data class ToolState(
     val mode: ToolMode = ToolMode.BALLPOINT,
     val penColorArgb: Int = 0xFF1A1A1A.toInt(),
-    val penWidth: Float = 3f,
+    val penWidth: Float = 4.5f,
     val highlighterColorArgb: Int = 0xFFFFEB3B.toInt(),
     val highlighterWidth: Float = 18f,
     val eraserMode: EraserMode = EraserMode.STROKE,
-    val eraserWidth: Float = 36f,
+    val eraserWidth: Float = 40f,
     val laserColorArgb: Int = 0xFFFF1744.toInt(),
     val tapeColorArgb: Int = 0xFFE53935.toInt(),
     val tapeStriped: Boolean = false,
+    val textColorArgb: Int = 0xFF1A1A1A.toInt(),
+    val textSize: Float = 24f,
     val palmRejection: Boolean = true,
     val studyMode: Boolean = false
 )

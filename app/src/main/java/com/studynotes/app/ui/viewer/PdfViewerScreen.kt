@@ -6,10 +6,6 @@ import android.content.ContextWrapper
 import android.net.Uri
 import android.os.Build
 import android.view.WindowManager
-import androidx.compose.ui.platform.LocalView
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -57,19 +54,30 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.studynotes.app.R
-import com.studynotes.app.data.model.ToolMode
+import com.studynotes.app.data.model.TextData
 import com.studynotes.app.pdf.PdfPageSource
 import com.studynotes.app.ui.components.GlassSurface
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
+private data class TextEditorState(
+    val page: Int,
+    val existing: TextData?,
+    val x: Float,
+    val y: Float
+)
 
 @Composable
 fun PdfViewerScreen(
@@ -96,11 +104,11 @@ fun PdfViewerScreen(
     var currentPage by remember { mutableIntStateOf(0) }
     var activePage by remember { mutableIntStateOf(0) }
     var chromeVisible by rememberSaveable { mutableStateOf(true) }
-    var dockExpanded by rememberSaveable { mutableStateOf(true) }
     var confirmClear by remember { mutableStateOf(false) }
     var showGoTo by remember { mutableStateOf(false) }
     var jumpPage by remember { mutableIntStateOf(0) }
     var jumpNonce by remember { mutableIntStateOf(0) }
+    var textEditor by remember { mutableStateOf<TextEditorState?>(null) }
 
     // Full screen while reading: hide status/navigation bars (swipe from an edge to peek) and keep the screen on.
     val hostView = LocalView.current
@@ -181,7 +189,7 @@ fun PdfViewerScreen(
         containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = {
-            SnackbarHost(snackbarHostState, modifier = Modifier.navigationBarsPadding().padding(bottom = 140.dp))
+            SnackbarHost(snackbarHostState, modifier = Modifier.navigationBarsPadding().padding(bottom = 24.dp))
         }
     ) { _ ->
         Box(
@@ -211,11 +219,19 @@ fun PdfViewerScreen(
                     activePage = page
                     viewModel.addTape(page, tape)
                 },
-                onErased = { page, removedStrokes, removedTapes, added ->
+                onErased = { page, removedStrokes, removedTapes, removedTexts, added ->
                     activePage = page
-                    viewModel.eraseElements(page, removedStrokes, removedTapes, added)
+                    viewModel.eraseElements(page, removedStrokes, removedTapes, removedTexts, added)
                 },
                 onTapeTapped = viewModel::toggleTapeReveal,
+                onTextRequested = { page, existing, x, y ->
+                    activePage = page
+                    textEditor = TextEditorState(page, existing, x, y)
+                },
+                onTextMoved = { page, text ->
+                    activePage = page
+                    viewModel.updateText(page, text)
+                },
                 jumpPage = jumpPage,
                 jumpNonce = jumpNonce,
                 onTwoFingerTap = { viewModel.undo(activePage) },
@@ -250,30 +266,35 @@ fun PdfViewerScreen(
                 visible = chromeVisible,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
+                    .fillMaxWidth()
                     .statusBarsPadding(),
                 enter = slideInVertically { -it } + fadeIn(),
                 exit = slideOutVertically { -it } + fadeOut()
             ) {
-                ViewerTopBar(
-                    title = document?.title.orEmpty(),
-                    pageLabel = stringResource(R.string.page_indicator, currentPage + 1, pageCount),
-                    onPageClick = { if (pageCount > 0) showGoTo = true },
-                    canUndo = activeState?.canUndo == true,
-                    canRedo = activeState?.canRedo == true,
-                    studyMode = toolState.studyMode,
-                    palmRejection = toolState.palmRejection,
-                    onBack = onBack,
-                    onUndo = { viewModel.undo(activePage) },
-                    onRedo = { viewModel.redo(activePage) },
-                    onToggleStudy = { viewModel.setStudyMode(!toolState.studyMode) },
-                    onExport = {
-                        val name = (document?.title ?: "document").replace(Regex("[\\\\/:*?\"<>|]"), "_")
-                        exportLauncher.launch("$name-annotated.pdf")
-                    },
-                    onClearPage = { confirmClear = true },
-                    onTogglePalm = { viewModel.updateTool { it.copy(palmRejection = !it.palmRejection) } },
-                    onHideToolbars = { chromeVisible = false }
-                )
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                    CompactToolbar(
+                        pageLabel = stringResource(R.string.page_indicator, currentPage + 1, pageCount),
+                        onPageClick = { if (pageCount > 0) showGoTo = true },
+                        canUndo = activeState?.canUndo == true,
+                        canRedo = activeState?.canRedo == true,
+                        toolState = toolState,
+                        onBack = onBack,
+                        onUndo = { viewModel.undo(activePage) },
+                        onRedo = { viewModel.redo(activePage) },
+                        onToolSelected = { mode -> viewModel.setToolMode(mode) },
+                        onToolUpdate = { transform -> viewModel.updateTool(transform) },
+                        onToggleStudy = { viewModel.setStudyMode(!toolState.studyMode) },
+                        onHideAllTapes = viewModel::hideAllTapes,
+                        onExport = {
+                            val name = (document?.title ?: "document").replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                            exportLauncher.launch("$name-annotated.pdf")
+                        },
+                        onClearPage = { confirmClear = true },
+                        onTogglePalm = { viewModel.updateTool { it.copy(palmRejection = !it.palmRejection) } },
+                        onHideToolbars = { chromeVisible = false },
+                        modifier = Modifier.widthIn(max = 640.dp)
+                    )
+                }
             }
 
             AnimatedVisibility(
@@ -281,7 +302,7 @@ fun PdfViewerScreen(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
-                    .padding(12.dp),
+                    .padding(10.dp),
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
@@ -293,25 +314,6 @@ fun PdfViewerScreen(
                         )
                     }
                 }
-            }
-
-            AnimatedVisibility(
-                visible = chromeVisible,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding(),
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut()
-            ) {
-                ToolDock(
-                    toolState = toolState,
-                    expanded = dockExpanded,
-                    onExpandedChange = { dockExpanded = it },
-                    onToolSelected = { mode: ToolMode -> viewModel.setToolMode(mode) },
-                    onToolUpdate = { transform -> viewModel.updateTool(transform) },
-                    onHideAllTapes = viewModel::hideAllTapes,
-                    onExitStudy = { viewModel.setStudyMode(false) }
-                )
             }
         }
     }
@@ -325,6 +327,39 @@ fun PdfViewerScreen(
                 jumpPage = page
                 jumpNonce++
                 showGoTo = false
+            }
+        )
+    }
+
+    textEditor?.let { editor ->
+        TextEditDialog(
+            initialText = editor.existing?.text.orEmpty(),
+            initialColor = editor.existing?.colorArgb ?: toolState.textColorArgb,
+            initialSize = editor.existing?.size ?: toolState.textSize,
+            isEditing = editor.existing != null,
+            onDismiss = { textEditor = null },
+            onSave = { text, color, size ->
+                val existing = editor.existing
+                if (existing == null) {
+                    val x = editor.x.coerceIn(0f, 0.8f)
+                    val box = TextData(
+                        x = x,
+                        y = editor.y.coerceIn(0f, 0.98f),
+                        width = minOf(0.5f, 1f - x - 0.02f),
+                        text = text,
+                        colorArgb = color,
+                        size = size
+                    )
+                    viewModel.addText(editor.page, box)
+                } else {
+                    viewModel.updateText(editor.page, existing.copy(text = text, colorArgb = color, size = size))
+                }
+                viewModel.updateTool { it.copy(textColorArgb = color, textSize = size) }
+                textEditor = null
+            },
+            onDelete = {
+                editor.existing?.let { viewModel.removeText(editor.page, it.id) }
+                textEditor = null
             }
         )
     }

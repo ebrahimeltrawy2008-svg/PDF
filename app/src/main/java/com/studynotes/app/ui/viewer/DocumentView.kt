@@ -21,6 +21,7 @@ import com.studynotes.app.data.model.PenType
 import com.studynotes.app.data.model.StrokeData
 import com.studynotes.app.data.model.StrokePoint
 import com.studynotes.app.data.model.TapeData
+import com.studynotes.app.data.model.TextData
 import com.studynotes.app.data.model.ToolMode
 import com.studynotes.app.data.model.ToolState
 import com.studynotes.app.ink.EraserLogic
@@ -56,7 +57,15 @@ class DocumentView @JvmOverloads constructor(
         fun onPageNeedsData(page: Int)
         fun onStrokeCommitted(page: Int, stroke: StrokeData)
         fun onTapeCommitted(page: Int, tape: TapeData)
-        fun onErased(page: Int, removedStrokeIds: Set<String>, removedTapeIds: Set<String>, addedStrokes: List<StrokeData>)
+        fun onErased(
+            page: Int,
+            removedStrokeIds: Set<String>,
+            removedTapeIds: Set<String>,
+            removedTextIds: Set<String>,
+            addedStrokes: List<StrokeData>
+        )
+        fun onTextRequested(page: Int, existing: TextData?, x: Float, y: Float)
+        fun onTextMoved(page: Int, text: TextData)
         fun onTapeTapped(tapeId: String)
         fun onTwoFingerTap()
     }
@@ -65,7 +74,7 @@ class DocumentView @JvmOverloads constructor(
 
     // ---------- Internal types ----------
 
-    private enum class Mode { NONE, DRAW, SCROLL, GESTURE }
+    private enum class Mode { NONE, DRAW, SCROLL, GESTURE, BUTTON }
     private enum class Kind { STYLUS, FINGER, PALM }
 
     private class DetailTile(
@@ -79,12 +88,14 @@ class DocumentView @JvmOverloads constructor(
 
     private class LaserPoint(val x: Float, val y: Float, val t: Long)
 
-    private class EraseSession(val page: Int, strokes: List<StrokeData>, tapes: List<TapeData>) {
+    private class EraseSession(val page: Int, strokes: List<StrokeData>, tapes: List<TapeData>, texts: List<TextData>) {
         val work = ArrayList(strokes)
         val tapeWork = ArrayList(tapes)
+        val textWork = ArrayList(texts)
         val originalStrokeIds: Set<String> = strokes.mapTo(HashSet()) { it.id }
         val removedStrokeIds = HashSet<String>()
         val removedTapeIds = HashSet<String>()
+        val removedTextIds = HashSet<String>()
         val created = LinkedHashMap<String, StrokeData>()
         var lastX = Float.NaN
         var lastY = Float.NaN
@@ -101,7 +112,8 @@ class DocumentView @JvmOverloads constructor(
         val addStrokes: List<StrokeData>,
         val addTapes: List<TapeData>,
         val replaceStrokes: List<StrokeData>?,
-        val replaceTapes: List<TapeData>?
+        val replaceTapes: List<TapeData>?,
+        val replaceTexts: List<TextData>? = null
     )
 
     // ---------- Metrics ----------
@@ -158,6 +170,21 @@ class DocumentView @JvmOverloads constructor(
     }
     private val dst = RectF()
     private val tile = RectF()
+    private val textRect = RectF()
+    private val buttonRadius = 12f * density
+    private val buttonTouchRadius = 22f * density
+    private val buttonFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val buttonStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1f * density
+    }
+    private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val eyePath = Path()
+    private val btnCenter = FloatArray(2)
+    private var buttonTapeId: String? = null
 
     // ---------- Gesture state ----------
 
@@ -196,6 +223,13 @@ class DocumentView @JvmOverloads constructor(
     private var liveId = ""
     private var liveStartTime = 0L
     private var liveTape: TapeData? = null
+    private var liveText: TextData? = null
+    private var textDragOrig: TextData? = null
+    private var textDownX = 0f
+    private var textDownY = 0f
+    private var textMoved = false
+    private var textNormX = 0f
+    private var textNormY = 0f
     private var tapeStartX = 0f
     private var tapeStartY = 0f
     private val laser = ArrayDeque<LaserPoint>()
@@ -404,6 +438,7 @@ class DocumentView @JvmOverloads constructor(
         val first = max(0, pageIndexAtDocY(-ty / zoom))
         val last = max(first, pageIndexAtDocY((height - ty) / zoom))
         for (i in first..last) drawPage(canvas, src, i)
+        drawTapeButtons(canvas, first, last)
         manageBaseJobs(src, first, last)
         reportVisiblePage()
         val laserActive = drawLaser(canvas, now)
@@ -434,6 +469,7 @@ class DocumentView @JvmOverloads constructor(
         if (state == null || !state.loaded) requestData(i)
         val strokes = effectiveStrokes(i, state)
         val tapes = effectiveTapes(i, state)
+        val texts = textsForDraw(i, state)
 
         canvas.save()
         canvas.clipRect(dst)
@@ -442,6 +478,8 @@ class DocumentView @JvmOverloads constructor(
         ink.drawHighlighters(canvas, strokes, pageW, ph)
         ink.drawTapes(canvas, tapes, pageW, ph, alphaOf)
         ink.drawPens(canvas, strokes, pageW, ph)
+        ink.drawTexts(canvas, texts, pageW, ph)
+        if (toolState.mode == ToolMode.TEXT) ink.drawTextOutlines(canvas, texts, pageW, ph)
         if (mode == Mode.DRAW && drawPage == i) {
             if (activeTool == ToolMode.BALLPOINT || activeTool == ToolMode.FOUNTAIN || activeTool == ToolMode.HIGHLIGHTER) {
                 if (livePoints.isNotEmpty()) ink.drawLive(canvas, liveStroke(), pageW, ph)
@@ -468,8 +506,23 @@ class DocumentView @JvmOverloads constructor(
         return state?.tapes ?: emptyList()
     }
 
+    private fun effectiveTexts(i: Int, state: PageEditState?): List<TextData> {
+        val session = eraseSession
+        if (session != null && session.page == i) return session.textWork
+        val p = pending
+        if (p != null && p.page == i) return p.replaceTexts ?: (state?.texts ?: emptyList())
+        return state?.texts ?: emptyList()
+    }
+
+    private fun textsForDraw(i: Int, state: PageEditState?): List<TextData> {
+        val base = effectiveTexts(i, state)
+        val live = liveText
+        if (live == null || mode != Mode.DRAW || drawPage != i) return base
+        return base.map { if (it.id == live.id) live else it }
+    }
+
     private fun tapeAlpha(id: String): Float {
-        val target = if (toolState.studyMode && id in revealed) 0f else 1f
+        val target = if (id in revealed) 0f else 1f
         val current = tapeAlphas[id] ?: target
         val step = frameDt / TAPE_ANIM_MS
         val next = when {
@@ -749,7 +802,7 @@ class DocumentView @JvmOverloads constructor(
     }
 
     private fun canDraw(kind: Kind): Boolean {
-        if (toolState.studyMode) return false
+        if (toolState.studyMode || toolState.mode == ToolMode.HAND) return false
         return when (kind) {
             Kind.STYLUS -> true
             Kind.PALM -> false
@@ -778,6 +831,16 @@ class DocumentView @JvmOverloads constructor(
         val kind = classify(event, 0)
         if (kind == Kind.PALM) {
             rejected.add(id)
+            return
+        }
+        val buttonId = tapeButtonAt(event.getX(0), event.getY(0))
+        if (buttonId != null) {
+            mode = Mode.BUTTON
+            buttonTapeId = buttonId
+            activePointerId = id
+            downX = event.getX(0)
+            downY = event.getY(0)
+            moved = false
             return
         }
         if (canDraw(kind)) startDrawing(event, 0, kind) else startScroll(event, 0)
@@ -811,6 +874,7 @@ class DocumentView @JvmOverloads constructor(
             }
             Mode.SCROLL -> if (kind == Kind.FINGER && fingerIndices(event).size >= 2) startGesture(event) else rejected.add(id)
             Mode.GESTURE -> if (kind == Kind.FINGER) computeGesture(event, -1).also { if (it) setGestureBaseline() } else rejected.add(id)
+            Mode.BUTTON -> rejected.add(id)
         }
     }
 
@@ -847,6 +911,10 @@ class DocumentView @JvmOverloads constructor(
                 scrollLastY = y
             }
             Mode.GESTURE -> updateGesture(event)
+            Mode.BUTTON -> {
+                val idx = event.findPointerIndex(activePointerId)
+                if (idx >= 0 && hypot(event.getX(idx) - downX, event.getY(idx) - downY) > touchSlop) moved = true
+            }
             Mode.NONE -> Unit
         }
     }
@@ -876,6 +944,7 @@ class DocumentView @JvmOverloads constructor(
                 val remaining = fingerIndices(event).filter { it != idx }
                 if (remaining.isNotEmpty()) switchToScroll(event, remaining[0]) else mode = Mode.NONE
             }
+            Mode.BUTTON -> if (id == activePointerId) mode = Mode.NONE
             Mode.NONE -> Unit
         }
     }
@@ -883,6 +952,10 @@ class DocumentView @JvmOverloads constructor(
     private fun onUp(event: MotionEvent, cancelled: Boolean) {
         when (mode) {
             Mode.DRAW -> finishDrawing(!cancelled)
+            Mode.BUTTON -> {
+                val id = buttonTapeId
+                if (!cancelled && !moved && id != null) listener?.onTapeTapped(id)
+            }
             Mode.SCROLL -> if (!cancelled) {
                 velocityTracker?.addMovement(event)
                 if (!moved && event.eventTime - downTime < TAP_TIMEOUT_MS) {
@@ -1062,7 +1135,7 @@ class DocumentView @JvmOverloads constructor(
                 addPenPoint(x, y, event.getPressure(idx), event.eventTime)
             }
             ToolMode.ERASER -> {
-                eraseSession = EraseSession(page, state.strokes, state.tapes)
+                eraseSession = EraseSession(page, state.strokes, state.tapes, state.texts)
                 cursorVisible = true
                 cursorX = x
                 cursorY = y
@@ -1074,7 +1147,17 @@ class DocumentView @JvmOverloads constructor(
                 tapeStartY = n.second
                 liveTape = null
             }
-            ToolMode.LASER -> Unit
+            ToolMode.TEXT -> {
+                val n = toNormalized(x, y, page)
+                textDownX = x
+                textDownY = y
+                textMoved = false
+                textNormX = n.first
+                textNormY = n.second
+                liveText = null
+                textDragOrig = effectiveTexts(page, state).lastOrNull { hitText(it, n.first, n.second, page) }
+            }
+            ToolMode.LASER, ToolMode.HAND -> Unit
         }
         invalidate()
     }
@@ -1088,6 +1171,7 @@ class DocumentView @JvmOverloads constructor(
                 eraseTo(x, y)
             }
             ToolMode.TAPE -> updateLiveTape(x, y)
+            ToolMode.TEXT -> updateTextDrag(x, y)
             else -> addPenPoint(x, y, pressure, time)
         }
     }
@@ -1200,6 +1284,15 @@ class DocumentView @JvmOverloads constructor(
                 session.removedTapeIds.add(tape.id)
             }
         }
+        val textIterator = session.textWork.listIterator()
+        while (textIterator.hasNext()) {
+            val text = textIterator.next()
+            ink.textBounds(text, pageW, ph, textRect)
+            if (px >= textRect.left && px <= textRect.right && py >= textRect.top && py <= textRect.bottom) {
+                textIterator.remove()
+                session.removedTextIds.add(text.id)
+            }
+        }
     }
 
     private fun finishDrawing(commit: Boolean) {
@@ -1216,15 +1309,20 @@ class DocumentView @JvmOverloads constructor(
             ToolMode.ERASER -> {
                 val session = eraseSession
                 if (commit && session != null &&
-                    (session.removedStrokeIds.isNotEmpty() || session.removedTapeIds.isNotEmpty() || session.created.isNotEmpty())
+                    (session.removedStrokeIds.isNotEmpty() || session.removedTapeIds.isNotEmpty() ||
+                        session.removedTextIds.isNotEmpty() || session.created.isNotEmpty())
                 ) {
                     setPending(
-                        Pending(session.page, pages[session.page], emptyList(), emptyList(), ArrayList(session.work), ArrayList(session.tapeWork))
+                        Pending(
+                            session.page, pages[session.page], emptyList(), emptyList(),
+                            ArrayList(session.work), ArrayList(session.tapeWork), ArrayList(session.textWork)
+                        )
                     )
                     listener?.onErased(
                         session.page,
                         HashSet(session.removedStrokeIds),
                         HashSet(session.removedTapeIds),
+                        HashSet(session.removedTextIds),
                         session.created.values.toList()
                     )
                 }
@@ -1241,7 +1339,24 @@ class DocumentView @JvmOverloads constructor(
                 }
                 liveTape = null
             }
-            ToolMode.LASER -> Unit
+            ToolMode.TEXT -> {
+                val original = textDragOrig
+                val moving = liveText
+                if (commit && page >= 0) {
+                    if (original != null && textMoved && moving != null) {
+                        val state = pages[page]
+                        val list = (state?.texts ?: emptyList()).map { if (it.id == moving.id) moving else it }
+                        setPending(Pending(page, state, emptyList(), emptyList(), null, null, list))
+                        listener?.onTextMoved(page, moving)
+                    } else if (!textMoved) {
+                        listener?.onTextRequested(page, original, textNormX, textNormY)
+                    }
+                }
+                liveText = null
+                textDragOrig = null
+                textMoved = false
+            }
+            ToolMode.LASER, ToolMode.HAND -> Unit
         }
         mode = Mode.NONE
         activePointerId = -1
@@ -1251,6 +1366,101 @@ class DocumentView @JvmOverloads constructor(
 
     private fun cancelDrawing() {
         finishDrawing(false)
+    }
+
+    private fun hitText(t: TextData, nx: Float, ny: Float, page: Int): Boolean {
+        val ph = pageHeights[page]
+        ink.textBounds(t, pageW, ph, textRect)
+        val pad = 8f * density / zoom
+        val px = nx * pageW
+        val py = ny * ph
+        return px >= textRect.left - pad && px <= textRect.right + pad &&
+            py >= textRect.top - pad && py <= textRect.bottom + pad
+    }
+
+    private fun updateTextDrag(x: Float, y: Float) {
+        val original = textDragOrig ?: return
+        val page = drawPage
+        if (page < 0) return
+        if (!textMoved && hypot(x - textDownX, y - textDownY) > touchSlop) textMoved = true
+        if (textMoved) {
+            val dx = (x - textDownX) / zoom / pageW
+            val dy = (y - textDownY) / zoom / pageHeights[page]
+            liveText = original.copy(
+                x = (original.x + dx).coerceIn(0f, max(0f, 1f - original.width)),
+                y = (original.y + dy).coerceIn(0f, 1f)
+            )
+        }
+    }
+
+    private fun tapeButtonCenter(page: Int, tape: TapeData) {
+        val sx = pagePad * zoom + tx
+        val sy = pageTops[page] * zoom + ty
+        val left = sx + tape.left * pageW * zoom
+        val right = sx + tape.right * pageW * zoom
+        val top = sy + tape.top * pageHeights[page] * zoom
+        val bottom = sy + tape.bottom * pageHeights[page] * zoom
+        val inset = buttonRadius + 3f * density
+        var cx = right - inset
+        var cy = top + inset
+        if (cx < left + buttonRadius) cx = (left + right) / 2f
+        if (cy > bottom - buttonRadius) cy = (top + bottom) / 2f
+        btnCenter[0] = cx
+        btnCenter[1] = cy
+    }
+
+    private fun tapeButtonAt(x: Float, y: Float): String? {
+        if (pageCount == 0 || pageW <= 0f) return null
+        val first = max(0, pageIndexAtDocY(-ty / zoom))
+        val last = max(first, pageIndexAtDocY((height - ty) / zoom))
+        var found: String? = null
+        var best = buttonTouchRadius
+        for (i in first..last) {
+            for (tape in effectiveTapes(i, pages[i])) {
+                tapeButtonCenter(i, tape)
+                val d = hypot(x - btnCenter[0], y - btnCenter[1])
+                if (d <= best) {
+                    best = d
+                    found = tape.id
+                }
+            }
+        }
+        return found
+    }
+
+    /** Small eye button in the top-right corner of every tape: tap to reveal or cover the text underneath. */
+    private fun drawTapeButtons(canvas: Canvas, first: Int, last: Int) {
+        for (i in first..last) {
+            for (tape in effectiveTapes(i, pages[i])) {
+                tapeButtonCenter(i, tape)
+                val cx = btnCenter[0]
+                val cy = btnCenter[1]
+                if (cx < -buttonRadius || cx > width + buttonRadius || cy < -buttonRadius || cy > height + buttonRadius) continue
+                buttonFill.color = 0xEBFFFFFF.toInt()
+                canvas.drawCircle(cx, cy, buttonRadius, buttonFill)
+                buttonStroke.color = 0x66000000
+                canvas.drawCircle(cx, cy, buttonRadius, buttonStroke)
+
+                val w = buttonRadius * 0.58f
+                val h = buttonRadius * 0.34f
+                eyePath.rewind()
+                eyePath.moveTo(cx - w, cy)
+                eyePath.quadTo(cx, cy - h * 2f, cx + w, cy)
+                eyePath.quadTo(cx, cy + h * 2f, cx - w, cy)
+                eyePath.close()
+                iconPaint.color = 0xFF3A3A3A.toInt()
+                iconPaint.style = Paint.Style.STROKE
+                iconPaint.strokeWidth = 1.6f * density
+                canvas.drawPath(eyePath, iconPaint)
+                iconPaint.style = Paint.Style.FILL
+                canvas.drawCircle(cx, cy, buttonRadius * 0.2f, iconPaint)
+                if (tape.id in revealed) {
+                    iconPaint.style = Paint.Style.STROKE
+                    iconPaint.strokeWidth = 2f * density
+                    canvas.drawLine(cx - w, cy + h * 1.6f, cx + w, cy - h * 1.6f, iconPaint)
+                }
+            }
+        }
     }
 
     private fun setPending(p: Pending) {

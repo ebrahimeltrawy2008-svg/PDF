@@ -1,11 +1,13 @@
 package com.studynotes.app.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.studynotes.app.data.model.StrokeData
 import com.studynotes.app.data.model.TapeData
+import com.studynotes.app.data.model.TextData
 
 @Entity(
     tableName = "page_annotations",
@@ -25,5 +27,6 @@ data class PageAnnotationEntity(
     val pageIndex: Int,
     val strokes: List<StrokeData> = emptyList(),
     val tapes: List<TapeData> = emptyList(),
+    @ColumnInfo(defaultValue = "'[]'") val texts: List<TextData> = emptyList(),
     val updatedAt: Long = System.currentTimeMillis()
 )

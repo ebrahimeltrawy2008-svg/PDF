@@ -9,6 +9,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.studynotes.app.data.model.PageEditState
 import com.studynotes.app.data.model.StrokeData
 import com.studynotes.app.data.model.TapeData
+import com.studynotes.app.data.model.TextData
 import com.studynotes.app.data.model.ToolState
 import com.studynotes.app.pdf.PdfPageSource
 
@@ -25,8 +26,10 @@ fun DrawingCanvas(
     onPageNeedsData: (Int) -> Unit,
     onStrokeCommitted: (Int, StrokeData) -> Unit,
     onTapeCommitted: (Int, TapeData) -> Unit,
-    onErased: (Int, Set<String>, Set<String>, List<StrokeData>) -> Unit,
+    onErased: (Int, Set<String>, Set<String>, Set<String>, List<StrokeData>) -> Unit,
     onTapeTapped: (String) -> Unit,
+    onTextRequested: (Int, TextData?, Float, Float) -> Unit,
+    onTextMoved: (Int, TextData) -> Unit,
     jumpPage: Int,
     jumpNonce: Int,
     onTwoFingerTap: () -> Unit,
@@ -38,6 +41,8 @@ fun DrawingCanvas(
     val tapeCallback by rememberUpdatedState(onTapeCommitted)
     val eraseCallback by rememberUpdatedState(onErased)
     val tapTapeCallback by rememberUpdatedState(onTapeTapped)
+    val textRequestCallback by rememberUpdatedState(onTextRequested)
+    val textMovedCallback by rememberUpdatedState(onTextMoved)
     val twoFingerCallback by rememberUpdatedState(onTwoFingerTap)
 
     val listener = remember {
@@ -50,9 +55,14 @@ fun DrawingCanvas(
                 page: Int,
                 removedStrokeIds: Set<String>,
                 removedTapeIds: Set<String>,
+                removedTextIds: Set<String>,
                 addedStrokes: List<StrokeData>
-            ) = eraseCallback(page, removedStrokeIds, removedTapeIds, addedStrokes)
+            ) = eraseCallback(page, removedStrokeIds, removedTapeIds, removedTextIds, addedStrokes)
 
+            override fun onTextRequested(page: Int, existing: TextData?, x: Float, y: Float) =
+                textRequestCallback(page, existing, x, y)
+
+            override fun onTextMoved(page: Int, text: TextData) = textMovedCallback(page, text)
             override fun onTapeTapped(tapeId: String) = tapTapeCallback(tapeId)
             override fun onTwoFingerTap() = twoFingerCallback()
         }

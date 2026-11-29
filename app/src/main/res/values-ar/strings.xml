@@ -89,4 +89,12 @@
     <string name="go_to_page">الانتقال إلى صفحة</string>
     <string name="page_number">رقم الصفحة</string>
     <string name="go">انتقال</string>
+    <string name="tool_text">نص</string>
+    <string name="tool_hand">يد</string>
+    <string name="hand_hint">اسحب بإصبع واحد للتمرير</string>
+    <string name="text_box_title">مربع نص</string>
+    <string name="text_box_hint">اكتب ملاحظتك</string>
+    <string name="size_small">صغير</string>
+    <string name="size_medium">متوسط</string>
+    <string name="size_large">كبير</string>
 </resources>

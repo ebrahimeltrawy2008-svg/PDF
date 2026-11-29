@@ -6,11 +6,15 @@ import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
 import androidx.core.graphics.ColorUtils
 import com.studynotes.app.data.model.PenType
 import com.studynotes.app.data.model.StrokeData
 import com.studynotes.app.data.model.StrokePoint
 import com.studynotes.app.data.model.TapeData
+import com.studynotes.app.data.model.TextData
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -36,16 +40,78 @@ class InkRenderer {
     }
     private val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val rect = RectF()
+    private val layoutCache = HashMap<String, StaticLayout>()
+    private val textOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
     fun clearCache() {
         cache.clear()
+        layoutCache.clear()
     }
 
     /** Highlighters first, then tapes, then pen ink. Tapes are fully opaque. */
-    fun drawAll(canvas: Canvas, strokes: List<StrokeData>, tapes: List<TapeData>, pageW: Float, pageH: Float) {
+    fun drawAll(
+        canvas: Canvas,
+        strokes: List<StrokeData>,
+        tapes: List<TapeData>,
+        texts: List<TextData>,
+        pageW: Float,
+        pageH: Float
+    ) {
         drawHighlighters(canvas, strokes, pageW, pageH)
         drawTapes(canvas, tapes, pageW, pageH) { 1f }
         drawPens(canvas, strokes, pageW, pageH)
+        drawTexts(canvas, texts, pageW, pageH)
+    }
+
+    fun drawTexts(canvas: Canvas, texts: List<TextData>, pageW: Float, pageH: Float) {
+        for (t in texts) {
+            if (t.text.isEmpty()) continue
+            val layout = layoutFor(t, pageW)
+            canvas.save()
+            canvas.translate(t.x * pageW, t.y * pageH)
+            layout.draw(canvas)
+            canvas.restore()
+        }
+    }
+
+    /** Dashed frames that show where text boxes are while the text tool is active. */
+    fun drawTextOutlines(canvas: Canvas, texts: List<TextData>, pageW: Float, pageH: Float) {
+        val unit = pageW / 1000f
+        textOutlinePaint.color = 0xFF2979FF.toInt()
+        textOutlinePaint.alpha = 170
+        textOutlinePaint.strokeWidth = max(1f, unit * 1.6f)
+        textOutlinePaint.pathEffect = DashPathEffect(floatArrayOf(unit * 8f, unit * 6f), 0f)
+        for (t in texts) {
+            textBounds(t, pageW, pageH, rect)
+            rect.inset(-unit * 3f, -unit * 3f)
+            canvas.drawRect(rect, textOutlinePaint)
+        }
+        textOutlinePaint.pathEffect = null
+    }
+
+    fun textBounds(t: TextData, pageW: Float, pageH: Float, out: RectF) {
+        val layout = layoutFor(t, pageW)
+        val left = t.x * pageW
+        val top = t.y * pageH
+        out.set(left, top, left + t.width * pageW, top + layout.height)
+    }
+
+    private fun layoutFor(t: TextData, pageW: Float): StaticLayout {
+        val widthPx = max(1, (t.width * pageW).toInt())
+        val key = "${t.id}|${t.text.hashCode()}|${t.size}|$widthPx|${t.colorArgb}"
+        layoutCache[key]?.let { return it }
+        if (layoutCache.size > 400) layoutCache.clear()
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+        paint.textSize = max(4f, t.size * pageW / 1000f)
+        paint.color = t.colorArgb or (0xFF shl 24)
+        val text = t.text
+        val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, widthPx)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setLineSpacing(0f, 1.15f)
+            .setIncludePad(false)
+            .build()
+        layoutCache[key] = layout
+        return layout
     }
 
     fun drawHighlighters(canvas: Canvas, strokes: List<StrokeData>, pageW: Float, pageH: Float) {

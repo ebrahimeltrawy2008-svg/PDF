@@ -5,11 +5,13 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.studynotes.app.data.model.StrokeData
 import com.studynotes.app.data.model.TapeData
+import com.studynotes.app.data.model.TextData
 
 class Converters {
     private val gson = Gson()
     private val strokeListType = object : TypeToken<List<StrokeData>>() {}.type
     private val tapeListType = object : TypeToken<List<TapeData>>() {}.type
+    private val textListType = object : TypeToken<List<TextData>>() {}.type
 
     @TypeConverter
     fun strokesToJson(value: List<StrokeData>): String = gson.toJson(value, strokeListType)
@@ -27,6 +29,16 @@ class Converters {
     @TypeConverter
     fun jsonToTapes(json: String): List<TapeData> = try {
         gson.fromJson<List<TapeData>>(json, tapeListType) ?: emptyList()
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    @TypeConverter
+    fun textsToJson(value: List<TextData>): String = gson.toJson(value, textListType)
+
+    @TypeConverter
+    fun jsonToTexts(json: String): List<TextData> = try {
+        gson.fromJson<List<TextData>>(json, textListType) ?: emptyList()
     } catch (e: Exception) {
         emptyList()
     }

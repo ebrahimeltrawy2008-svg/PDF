@@ -85,4 +85,12 @@
     <string name="go_to_page">Go to page</string>
     <string name="page_number">Page number</string>
     <string name="go">Go</string>
+    <string name="tool_text">Text</string>
+    <string name="tool_hand">Hand</string>
+    <string name="hand_hint">Drag with one finger to scroll</string>
+    <string name="text_box_title">Text box</string>
+    <string name="text_box_hint">Type your note</string>
+    <string name="size_small">Small</string>
+    <string name="size_medium">Medium</string>
+    <string name="size_large">Large</string>
 </resources>

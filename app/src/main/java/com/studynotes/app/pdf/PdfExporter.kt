@@ -65,7 +65,7 @@ object PdfExporter {
                                 )
                                 bitmap.recycle()
                                 annotations[index]?.let { ann ->
-                                    ink.drawAll(canvas, ann.strokes, ann.tapes, widthPt.toFloat(), heightPt.toFloat())
+                                    ink.drawAll(canvas, ann.strokes, ann.tapes, ann.texts, widthPt.toFloat(), heightPt.toFloat())
                                     ink.clearCache()
                                 }
                                 document.finishPage(outPage)

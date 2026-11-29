@@ -15,6 +15,7 @@ import com.studynotes.app.data.model.PageEditState
 import com.studynotes.app.data.model.PageSnapshot
 import com.studynotes.app.data.model.StrokeData
 import com.studynotes.app.data.model.TapeData
+import com.studynotes.app.data.model.TextData
 import com.studynotes.app.data.model.ToolMode
 import com.studynotes.app.data.model.ToolState
 import com.studynotes.app.pdf.PdfExporter
@@ -74,6 +75,7 @@ class ViewerViewModel(
                     map + (pageIndex to (current ?: PageEditState()).copy(
                         strokes = data.strokes,
                         tapes = data.tapes,
+                        texts = data.texts,
                         loaded = true
                     ))
                 }
@@ -100,9 +102,10 @@ class ViewerViewModel(
         _toolState.update { it.copy(mode = mode) }
     }
 
+    /** Entering study mode hides every tape so the student can test themselves. */
     fun setStudyMode(enabled: Boolean) {
         _toolState.update { it.copy(studyMode = enabled) }
-        if (!enabled) _revealedTapeIds.value = emptySet()
+        if (enabled) _revealedTapeIds.value = emptySet()
     }
 
     fun toggleTapeReveal(tapeId: String) {
@@ -116,62 +119,80 @@ class ViewerViewModel(
     // ---------- Editing ----------
 
     fun addStroke(pageIndex: Int, stroke: StrokeData) {
-        edit(pageIndex) { strokes, tapes -> PageSnapshot(strokes + stroke, tapes) }
+        edit(pageIndex) { s -> s.copy(strokes = s.strokes + stroke) }
     }
 
     fun removeStrokes(pageIndex: Int, ids: Set<String>) {
         if (ids.isEmpty()) return
-        edit(pageIndex) { strokes, tapes ->
-            val remaining = strokes.filterNot { it.id in ids }
-            if (remaining.size == strokes.size) null else PageSnapshot(remaining, tapes)
+        edit(pageIndex) { s ->
+            val remaining = s.strokes.filterNot { it.id in ids }
+            if (remaining.size == s.strokes.size) null else s.copy(strokes = remaining)
         }
     }
 
-    /** Atomic edit used by the partial eraser: removes originals and inserts the surviving pieces in one undo step. */
     fun replaceStrokes(pageIndex: Int, removeIds: Set<String>, add: List<StrokeData>) {
         if (removeIds.isEmpty() && add.isEmpty()) return
-        edit(pageIndex) { strokes, tapes ->
-            PageSnapshot(strokes.filterNot { it.id in removeIds } + add, tapes)
-        }
+        edit(pageIndex) { s -> s.copy(strokes = s.strokes.filterNot { it.id in removeIds } + add) }
     }
 
     fun addTape(pageIndex: Int, tape: TapeData) {
-        edit(pageIndex) { strokes, tapes -> PageSnapshot(strokes, tapes + tape) }
+        edit(pageIndex) { s -> s.copy(tapes = s.tapes + tape) }
     }
 
     fun updateTape(pageIndex: Int, tape: TapeData) {
-        edit(pageIndex) { strokes, tapes ->
-            if (tapes.none { it.id == tape.id }) null
-            else PageSnapshot(strokes, tapes.map { if (it.id == tape.id) tape else it })
+        edit(pageIndex) { s ->
+            if (s.tapes.none { it.id == tape.id }) null
+            else s.copy(tapes = s.tapes.map { if (it.id == tape.id) tape else it })
         }
     }
 
     fun removeTape(pageIndex: Int, tapeId: String) {
-        edit(pageIndex) { strokes, tapes ->
-            val remaining = tapes.filterNot { it.id == tapeId }
-            if (remaining.size == tapes.size) null else PageSnapshot(strokes, remaining)
+        edit(pageIndex) { s ->
+            val remaining = s.tapes.filterNot { it.id == tapeId }
+            if (remaining.size == s.tapes.size) null else s.copy(tapes = remaining)
         }
     }
 
-    /** One undo step for the eraser: removes strokes/tapes and inserts the surviving stroke pieces. */
+    fun addText(pageIndex: Int, text: TextData) {
+        edit(pageIndex) { s -> s.copy(texts = s.texts + text) }
+    }
+
+    fun updateText(pageIndex: Int, text: TextData) {
+        edit(pageIndex) { s ->
+            if (s.texts.none { it.id == text.id }) null
+            else s.copy(texts = s.texts.map { if (it.id == text.id) text else it })
+        }
+    }
+
+    fun removeText(pageIndex: Int, textId: String) {
+        edit(pageIndex) { s ->
+            val remaining = s.texts.filterNot { it.id == textId }
+            if (remaining.size == s.texts.size) null else s.copy(texts = remaining)
+        }
+    }
+
+    /** One undo step for the eraser: removes strokes/tapes/texts and inserts the surviving stroke pieces. */
     fun eraseElements(
         pageIndex: Int,
         removeStrokeIds: Set<String>,
         removeTapeIds: Set<String>,
+        removeTextIds: Set<String>,
         addStrokes: List<StrokeData>
     ) {
-        if (removeStrokeIds.isEmpty() && removeTapeIds.isEmpty() && addStrokes.isEmpty()) return
-        edit(pageIndex) { strokes, tapes ->
-            PageSnapshot(
-                strokes.filterNot { it.id in removeStrokeIds } + addStrokes,
-                tapes.filterNot { it.id in removeTapeIds }
+        if (removeStrokeIds.isEmpty() && removeTapeIds.isEmpty() && removeTextIds.isEmpty() && addStrokes.isEmpty()) return
+        edit(pageIndex) { s ->
+            s.copy(
+                strokes = s.strokes.filterNot { it.id in removeStrokeIds } + addStrokes,
+                tapes = s.tapes.filterNot { it.id in removeTapeIds },
+                texts = s.texts.filterNot { it.id in removeTextIds }
             )
         }
     }
 
     fun clearPage(pageIndex: Int) {
-        edit(pageIndex) { strokes, tapes ->
-            if (strokes.isEmpty() && tapes.isEmpty()) null else PageSnapshot(emptyList(), emptyList())
+        edit(pageIndex) { s ->
+            if (s.strokes.isEmpty() && s.tapes.isEmpty() && s.texts.isEmpty()) null
+            else PageSnapshot(emptyList(), emptyList(), emptyList())
         }
     }
 
@@ -185,8 +206,9 @@ class ViewerViewModel(
             map + (pageIndex to current.copy(
                 strokes = previous.strokes,
                 tapes = previous.tapes,
+                texts = previous.texts,
                 undoStack = current.undoStack.dropLast(1),
-                redoStack = current.redoStack + PageSnapshot(current.strokes, current.tapes)
+                redoStack = current.redoStack + PageSnapshot(current.strokes, current.tapes, current.texts)
             ))
         }
         if (changed) markDirty(pageIndex)
@@ -202,28 +224,28 @@ class ViewerViewModel(
             map + (pageIndex to current.copy(
                 strokes = next.strokes,
                 tapes = next.tapes,
-                undoStack = (current.undoStack + PageSnapshot(current.strokes, current.tapes)).takeLast(MAX_UNDO),
+                texts = next.texts,
+                undoStack = (current.undoStack + PageSnapshot(current.strokes, current.tapes, current.texts)).takeLast(MAX_UNDO),
                 redoStack = current.redoStack.dropLast(1)
             ))
         }
         if (changed) markDirty(pageIndex)
     }
 
-    private fun edit(
-        pageIndex: Int,
-        transform: (List<StrokeData>, List<TapeData>) -> PageSnapshot?
-    ) {
+    private fun edit(pageIndex: Int, transform: (PageSnapshot) -> PageSnapshot?) {
         var changed = false
         _pages.update { map ->
             changed = false
             val current = map[pageIndex] ?: return@update map
             if (!current.loaded) return@update map
-            val next = transform(current.strokes, current.tapes) ?: return@update map
+            val before = PageSnapshot(current.strokes, current.tapes, current.texts)
+            val next = transform(before) ?: return@update map
             changed = true
             map + (pageIndex to current.copy(
                 strokes = next.strokes,
                 tapes = next.tapes,
-                undoStack = (current.undoStack + PageSnapshot(current.strokes, current.tapes)).takeLast(MAX_UNDO),
+                texts = next.texts,
+                undoStack = (current.undoStack + before).takeLast(MAX_UNDO),
                 redoStack = emptyList()
             ))
         }
@@ -274,7 +296,11 @@ class ViewerViewModel(
         val state = _pages.value[pageIndex] ?: return
         dirtyPages.remove(pageIndex)
         withContext(NonCancellable) {
-            repository.savePageAnnotations(documentId, pageIndex, PageAnnotations(state.strokes, state.tapes))
+            repository.savePageAnnotations(
+                documentId,
+                pageIndex,
+                PageAnnotations(state.strokes, state.tapes, state.texts)
+            )
         }
     }
 
@@ -287,7 +313,11 @@ class ViewerViewModel(
         pending.forEach { pageIndex ->
             val state = _pages.value[pageIndex] ?: return@forEach
             saveScope.launch {
-                repository.savePageAnnotations(documentId, pageIndex, PageAnnotations(state.strokes, state.tapes))
+                repository.savePageAnnotations(
+                    documentId,
+                    pageIndex,
+                    PageAnnotations(state.strokes, state.tapes, state.texts)
+                )
             }
         }
     }
@@ -296,7 +326,7 @@ class ViewerViewModel(
     suspend fun snapshotAllAnnotations(): Map<Int, PageAnnotations> {
         val result = repository.getAllPageAnnotations(documentId).toMutableMap()
         _pages.value.forEach { (index, state) ->
-            if (state.loaded) result[index] = PageAnnotations(state.strokes, state.tapes)
+            if (state.loaded) result[index] = PageAnnotations(state.strokes, state.tapes, state.texts)
         }
         return result.filterValues { !it.isEmpty }
     }
