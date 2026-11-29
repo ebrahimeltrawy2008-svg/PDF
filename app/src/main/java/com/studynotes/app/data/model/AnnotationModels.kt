@@ -92,5 +92,6 @@ data class ToolState(
     val textColorArgb: Int = 0xFF1A1A1A.toInt(),
     val textSize: Float = 24f,
     val palmRejection: Boolean = true,
+    val zoomLocked: Boolean = false,
     val studyMode: Boolean = false
 )

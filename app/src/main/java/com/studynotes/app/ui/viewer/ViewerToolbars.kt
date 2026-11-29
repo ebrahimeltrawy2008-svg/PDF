@@ -3,38 +3,53 @@ package com.studynotes.app.ui.viewer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoFixNormal
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CropSquare
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.Highlight
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Lens
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.Redo
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Texture
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Undo
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -54,16 +69,21 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -73,6 +93,7 @@ import com.studynotes.app.R
 import com.studynotes.app.data.model.EraserMode
 import com.studynotes.app.data.model.ToolMode
 import com.studynotes.app.data.model.ToolState
+import com.studynotes.app.data.model.ToolbarEdge
 import com.studynotes.app.ui.components.GlassSurface
 import com.studynotes.app.ui.theme.HighlightPalette
 import com.studynotes.app.ui.theme.InkPalette
@@ -88,16 +109,19 @@ private val ERASER_SIZES = listOf(20f, 40f, 80f)
 val TEXT_SIZES = listOf(16f, 24f, 36f)
 
 /**
- * Compact two-row toolbar. Row 1: back, page, tools, study mode, menu.
- * Row 2: undo/redo and the colors and sizes of the selected tool.
+ * Full-width (or full-height) glass toolbar that can be docked to any screen border.
+ * On the top/bottom edge it has two rows; on the left/right edge the same content is laid out as two columns.
+ * Drag the grip handle to move it; the caller snaps it to the nearest border.
  */
 @Composable
 fun CompactToolbar(
+    edge: ToolbarEdge,
     pageLabel: String,
     onPageClick: () -> Unit,
     canUndo: Boolean,
     canRedo: Boolean,
     toolState: ToolState,
+    highlightedTool: ToolMode,
     onBack: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
@@ -109,150 +133,297 @@ fun CompactToolbar(
     onClearPage: () -> Unit,
     onTogglePalm: () -> Unit,
     onHideToolbars: () -> Unit,
+    onDragStart: () -> Unit,
+    onDrag: (delta: Offset, rootPosition: Offset) -> Unit,
+    onDragEnd: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
+    val vertical = edge == ToolbarEdge.LEFT || edge == ToolbarEdge.RIGHT
     GlassSurface(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        shape = RoundedCornerShape(22.dp),
-        shadowElevation = 4.dp
+        modifier = modifier,
+        shape = RectangleShape,
+        shadowElevation = 6.dp
     ) {
-        Column(Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                MiniIconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.back), modifier = Modifier.size(20.dp))
-                }
-                Text(
-                    text = pageLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
+        if (vertical) {
+            Row(
+                modifier = Modifier
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 2.dp, vertical = 4.dp)
+            ) {
+                Column(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onPageClick)
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                )
-                if (toolState.studyMode) {
-                    Text(
-                        text = stringResource(R.string.study_mode),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 8.dp)
-                    )
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally)
-                    ) {
-                        ToolMode.entries.forEach { mode ->
-                            ToolIconButton(
-                                icon = toolIcon(mode),
-                                description = stringResource(toolLabel(mode)),
-                                selected = mode == toolState.mode,
-                                onClick = { onToolSelected(mode) }
-                            )
-                        }
+                        .width(44.dp)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    DragHandle(onDragStart, onDrag, onDragEnd)
+                    MiniIconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.back), modifier = Modifier.size(20.dp))
                     }
+                    PageChip(text = pageLabel.substringBefore(' '), onClick = onPageClick)
+                    if (!toolState.studyMode) {
+                        ToolButtons(toolState, highlightedTool, onToolSelected)
+                    }
+                    ActionButtons(toolState, onToolUpdate, onToggleStudy, onExport, onClearPage, onTogglePalm)
                 }
-                ToolIconButton(
-                    icon = Icons.Rounded.School,
-                    description = stringResource(R.string.study_mode),
-                    selected = toolState.studyMode,
-                    onClick = onToggleStudy
+                Box(
+                    Modifier
+                        .padding(horizontal = 2.dp)
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(MaterialTheme.colorScheme.outlineVariant)
                 )
-                Box {
-                    MiniIconButton(onClick = { menuOpen = true }) {
-                        Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.more_options), modifier = Modifier.size(20.dp))
-                    }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.export_pdf)) },
-                            onClick = {
-                                menuOpen = false
-                                onExport()
-                            }
+                Column(
+                    modifier = Modifier
+                        .width(44.dp)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    HideButton(edge, onHideToolbars)
+                    if (toolState.studyMode) {
+                        MiniIconButton(onClick = onHideAllTapes) {
+                            Icon(Icons.Rounded.VisibilityOff, contentDescription = stringResource(R.string.hide_all_tapes), modifier = Modifier.size(20.dp))
+                        }
+                    } else {
+                        MiniIconButton(onClick = onUndo, enabled = canUndo) {
+                            Icon(Icons.Rounded.Undo, contentDescription = stringResource(R.string.undo), modifier = Modifier.size(20.dp))
+                        }
+                        MiniIconButton(onClick = onRedo, enabled = canRedo) {
+                            Icon(Icons.Rounded.Redo, contentDescription = stringResource(R.string.redo), modifier = Modifier.size(20.dp))
+                        }
+                        Box(
+                            Modifier
+                                .width(20.dp)
+                                .height(1.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant)
                         )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.clear_page)) },
-                            onClick = {
-                                menuOpen = false
-                                onClearPage()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.palm_rejection)) },
-                            trailingIcon = {
-                                if (toolState.palmRejection) {
-                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                }
-                            },
-                            onClick = {
-                                menuOpen = false
-                                onTogglePalm()
-                            }
-                        )
+                        ToolOptions(toolState, onToolUpdate, vertical = true)
                     }
                 }
             }
-
-            Row(
+        } else {
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(40.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .then(if (edge == ToolbarEdge.TOP) Modifier.statusBarsPadding() else Modifier.navigationBarsPadding())
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
-                if (toolState.studyMode) {
-                    Text(
-                        text = stringResource(R.string.study_mode_hint),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(start = 10.dp)
-                    )
-                    FilledTonalButton(onClick = onHideAllTapes, modifier = Modifier.height(32.dp)) {
-                        Text(stringResource(R.string.hide_all_tapes), style = MaterialTheme.typography.labelMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    DragHandle(onDragStart, onDrag, onDragEnd)
+                    MiniIconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.back), modifier = Modifier.size(20.dp))
                     }
-                    Spacer(Modifier.width(6.dp))
-                } else {
-                    MiniIconButton(onClick = onUndo, enabled = canUndo) {
-                        Icon(Icons.Rounded.Undo, contentDescription = stringResource(R.string.undo), modifier = Modifier.size(20.dp))
+                    PageChip(text = pageLabel, onClick = onPageClick)
+                    if (toolState.studyMode) {
+                        Text(
+                            text = stringResource(R.string.study_mode),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 8.dp)
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ToolButtons(toolState, highlightedTool, onToolSelected)
+                        }
                     }
-                    MiniIconButton(onClick = onRedo, enabled = canRedo) {
-                        Icon(Icons.Rounded.Redo, contentDescription = stringResource(R.string.redo), modifier = Modifier.size(20.dp))
-                    }
-                    Box(
-                        Modifier
-                            .padding(horizontal = 6.dp)
-                            .width(1.dp)
-                            .height(20.dp)
-                            .background(MaterialTheme.colorScheme.outlineVariant)
-                    )
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        ToolOptionsRow(toolState = toolState, onToolUpdate = onToolUpdate)
-                    }
+                    ActionButtons(toolState, onToolUpdate, onToggleStudy, onExport, onClearPage, onTogglePalm)
                 }
-                MiniIconButton(onClick = onHideToolbars) {
-                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = stringResource(R.string.hide_toolbars), modifier = Modifier.size(20.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(40.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (toolState.studyMode) {
+                        Text(
+                            text = stringResource(R.string.study_mode_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 10.dp)
+                        )
+                        FilledTonalButton(onClick = onHideAllTapes, modifier = Modifier.height(32.dp)) {
+                            Text(stringResource(R.string.hide_all_tapes), style = MaterialTheme.typography.labelMedium)
+                        }
+                        Spacer(Modifier.width(6.dp))
+                    } else {
+                        MiniIconButton(onClick = onUndo, enabled = canUndo) {
+                            Icon(Icons.Rounded.Undo, contentDescription = stringResource(R.string.undo), modifier = Modifier.size(20.dp))
+                        }
+                        MiniIconButton(onClick = onRedo, enabled = canRedo) {
+                            Icon(Icons.Rounded.Redo, contentDescription = stringResource(R.string.redo), modifier = Modifier.size(20.dp))
+                        }
+                        Box(
+                            Modifier
+                                .padding(horizontal = 6.dp)
+                                .width(1.dp)
+                                .height(20.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ToolOptions(toolState, onToolUpdate, vertical = false)
+                        }
+                    }
+                    HideButton(edge, onHideToolbars)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DragHandle(
+    onDragStart: () -> Unit,
+    onDrag: (Offset, Offset) -> Unit,
+    onDragEnd: () -> Unit
+) {
+    val startState by rememberUpdatedState(onDragStart)
+    val dragState by rememberUpdatedState(onDrag)
+    val endState by rememberUpdatedState(onDragEnd)
+    var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    Box(
+        modifier = Modifier
+            .size(width = 32.dp, height = 36.dp)
+            .onGloballyPositioned { coords = it }
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = { startState() },
+                    onDragEnd = { endState() },
+                    onDragCancel = { endState() },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        val root = coords?.localToRoot(change.position) ?: change.position
+                        dragState(amount, root)
+                    }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.DragHandle,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun PageChip(text: String, onClick: () -> Unit) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+    )
+}
+
+@Composable
+private fun ToolButtons(toolState: ToolState, highlightedTool: ToolMode, onToolSelected: (ToolMode) -> Unit) {
+    ToolMode.entries.forEach { mode ->
+        ToolIconButton(
+            icon = toolIcon(mode),
+            description = stringResource(toolLabel(mode)),
+            selected = mode == highlightedTool,
+            onClick = { onToolSelected(mode) }
+        )
+    }
+}
+
+@Composable
+private fun ActionButtons(
+    toolState: ToolState,
+    onToolUpdate: ((ToolState) -> ToolState) -> Unit,
+    onToggleStudy: () -> Unit,
+    onExport: () -> Unit,
+    onClearPage: () -> Unit,
+    onTogglePalm: () -> Unit
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    ToolIconButton(
+        icon = if (toolState.zoomLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+        description = stringResource(R.string.zoom_lock),
+        selected = toolState.zoomLocked,
+        onClick = { onToolUpdate { it.copy(zoomLocked = !it.zoomLocked) } }
+    )
+    ToolIconButton(
+        icon = Icons.Rounded.School,
+        description = stringResource(R.string.study_mode),
+        selected = toolState.studyMode,
+        onClick = onToggleStudy
+    )
+    Box {
+        MiniIconButton(onClick = { menuOpen = true }) {
+            Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.more_options), modifier = Modifier.size(20.dp))
+        }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.export_pdf)) },
+                onClick = {
+                    menuOpen = false
+                    onExport()
+                }
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.clear_page)) },
+                onClick = {
+                    menuOpen = false
+                    onClearPage()
+                }
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.palm_rejection)) },
+                trailingIcon = {
+                    if (toolState.palmRejection) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    }
+                },
+                onClick = {
+                    menuOpen = false
+                    onTogglePalm()
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun HideButton(edge: ToolbarEdge, onClick: () -> Unit) {
+    val icon = when (edge) {
+        ToolbarEdge.TOP -> Icons.Rounded.KeyboardArrowUp
+        ToolbarEdge.BOTTOM -> Icons.Rounded.KeyboardArrowDown
+        ToolbarEdge.LEFT -> Icons.Rounded.ChevronLeft
+        ToolbarEdge.RIGHT -> Icons.Rounded.ChevronRight
+    }
+    MiniIconButton(onClick = onClick) {
+        Icon(icon, contentDescription = stringResource(R.string.hide_toolbars), modifier = Modifier.size(20.dp))
     }
 }
 
@@ -300,7 +471,11 @@ private fun toolLabel(mode: ToolMode): Int = when (mode) {
 }
 
 @Composable
-private fun ToolOptionsRow(toolState: ToolState, onToolUpdate: ((ToolState) -> ToolState) -> Unit) {
+private fun ToolOptions(
+    toolState: ToolState,
+    onToolUpdate: ((ToolState) -> ToolState) -> Unit,
+    vertical: Boolean
+) {
     when (toolState.mode) {
         ToolMode.BALLPOINT, ToolMode.FOUNTAIN -> {
             ColorDots(InkPalette, toolState.penColorArgb) { argb -> onToolUpdate { it.copy(penColorArgb = argb) } }
@@ -311,17 +486,17 @@ private fun ToolOptionsRow(toolState: ToolState, onToolUpdate: ((ToolState) -> T
             SizeDots(HIGHLIGHT_SIZES, toolState.highlighterWidth) { v -> onToolUpdate { it.copy(highlighterWidth = v) } }
         }
         ToolMode.ERASER -> {
-            FilterChip(
+            MiniToggle(
+                icon = Icons.Rounded.Gesture,
+                description = stringResource(R.string.eraser_stroke),
                 selected = toolState.eraserMode == EraserMode.STROKE,
-                onClick = { onToolUpdate { it.copy(eraserMode = EraserMode.STROKE) } },
-                label = { Text(stringResource(R.string.eraser_stroke), style = MaterialTheme.typography.labelSmall) },
-                modifier = Modifier.height(30.dp)
+                onClick = { onToolUpdate { it.copy(eraserMode = EraserMode.STROKE) } }
             )
-            FilterChip(
+            MiniToggle(
+                icon = Icons.Rounded.Lens,
+                description = stringResource(R.string.eraser_area),
                 selected = toolState.eraserMode == EraserMode.AREA,
-                onClick = { onToolUpdate { it.copy(eraserMode = EraserMode.AREA) } },
-                label = { Text(stringResource(R.string.eraser_area), style = MaterialTheme.typography.labelSmall) },
-                modifier = Modifier.height(30.dp)
+                onClick = { onToolUpdate { it.copy(eraserMode = EraserMode.AREA) } }
             )
             SizeDots(ERASER_SIZES, toolState.eraserWidth) { v -> onToolUpdate { it.copy(eraserWidth = v) } }
         }
@@ -330,11 +505,11 @@ private fun ToolOptionsRow(toolState: ToolState, onToolUpdate: ((ToolState) -> T
         }
         ToolMode.TAPE -> {
             ColorDots(TapePalette, toolState.tapeColorArgb) { argb -> onToolUpdate { it.copy(tapeColorArgb = argb) } }
-            FilterChip(
+            MiniToggle(
+                icon = Icons.Rounded.Texture,
+                description = stringResource(R.string.tape_striped),
                 selected = toolState.tapeStriped,
-                onClick = { onToolUpdate { it.copy(tapeStriped = !it.tapeStriped) } },
-                label = { Text(stringResource(R.string.tape_striped), style = MaterialTheme.typography.labelSmall) },
-                modifier = Modifier.height(30.dp)
+                onClick = { onToolUpdate { it.copy(tapeStriped = !it.tapeStriped) } }
             )
         }
         ToolMode.TEXT -> {
@@ -342,13 +517,35 @@ private fun ToolOptionsRow(toolState: ToolState, onToolUpdate: ((ToolState) -> T
             SizeDots(TEXT_SIZES, toolState.textSize) { v -> onToolUpdate { it.copy(textSize = v) } }
         }
         ToolMode.HAND -> {
-            Text(
-                text = stringResource(R.string.hand_hint),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
+            if (!vertical) {
+                Text(
+                    text = stringResource(R.string.hand_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun MiniToggle(icon: ImageVector, description: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(30.dp)
+            .clip(CircleShape)
+            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp)
+        )
     }
 }
 
@@ -376,7 +573,6 @@ private fun ColorDots(colors: List<Color>, selectedArgb: Int, onSelect: (Int) ->
 private fun SizeDots(presets: List<Float>, current: Float, onSelect: (Float) -> Unit) {
     val selectedIndex = presets.indices.minByOrNull { abs(presets[it] - current) } ?: 0
     val diameters = listOf(6.dp, 10.dp, 14.dp)
-    Spacer(Modifier.width(2.dp))
     presets.forEachIndexed { index, preset ->
         val selected = index == selectedIndex
         Box(

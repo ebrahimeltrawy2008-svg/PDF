@@ -10,6 +10,7 @@ import android.graphics.PorterDuffColorFilter
 import android.graphics.RectF
 import android.os.SystemClock
 import android.util.AttributeSet
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
@@ -68,6 +69,7 @@ class DocumentView @JvmOverloads constructor(
         fun onTextMoved(page: Int, text: TextData)
         fun onTapeTapped(tapeId: String)
         fun onTwoFingerTap()
+        fun onTemporaryToolChanged(tool: ToolMode?)
     }
 
     var listener: Listener? = null
@@ -137,6 +139,18 @@ class DocumentView @JvmOverloads constructor(
     private var docH = 0f
     private var baseWidthPx = 0
     private var pendingInitialPage = -1
+
+    // Area of the view the document may use. The toolbar sits in the reserved margin.
+    private var insetL = 0
+    private var insetT = 0
+    private var insetR = 0
+    private var insetB = 0
+    private val viewL: Float get() = insetL.toFloat()
+    private val viewT: Float get() = insetT.toFloat()
+    private val viewR: Float get() = max(insetL + 1, width - insetR).toFloat()
+    private val viewB: Float get() = max(insetT + 1, height - insetB).toFloat()
+    private val viewW: Float get() = viewR - viewL
+    private val viewH: Float get() = viewB - viewT
 
     private var zoom = 1f
     private var tx = 0f
@@ -230,6 +244,11 @@ class DocumentView @JvmOverloads constructor(
     private var textMoved = false
     private var textNormX = 0f
     private var textNormY = 0f
+    private var drawMoved = false
+    private var lastDrawX = 0f
+    private var lastDrawY = 0f
+    private var temporaryEraser = false
+    private val longPressRunnable = Runnable { triggerTemporaryEraser() }
     private var tapeStartX = 0f
     private var tapeStartY = 0f
     private val laser = ArrayDeque<LaserPoint>()
@@ -305,6 +324,33 @@ class DocumentView @JvmOverloads constructor(
         invalidate()
     }
 
+    /** Reserves screen margins (in pixels) so pages start below/beside floating toolbars. */
+    fun setContentInsets(left: Int, top: Int, right: Int, bottom: Int) {
+        if (left == insetL && top == insetT && right == insetR && bottom == insetB) return
+        // Remember which part of which page is at the top of the viewport and put it back afterwards.
+        var anchorPage = -1
+        var anchorFraction = 0f
+        if (pageCount > 0 && pageW > 0f && pendingInitialPage < 0) {
+            val docYTop = (viewT - ty) / zoom
+            anchorPage = pageIndexAtDocY(docYTop)
+            if (anchorPage >= 0) anchorFraction = (docYTop - pageTops[anchorPage]) / pageHeights[anchorPage]
+        }
+        insetL = max(0, left)
+        insetT = max(0, top)
+        insetR = max(0, right)
+        insetB = max(0, bottom)
+        if (width > 0 && height > 0) {
+            relayout()
+            if (anchorPage >= 0 && anchorPage < pageCount) {
+                val docY = pageTops[anchorPage] + anchorFraction * pageHeights[anchorPage]
+                ty = viewT - docY * zoom
+                clampTransform()
+            }
+            scheduleDetail()
+        }
+        invalidate()
+    }
+
     fun scrollToPage(page: Int) {
         if (pageCount == 0 || pageW <= 0f) {
             pendingInitialPage = page
@@ -313,7 +359,7 @@ class DocumentView @JvmOverloads constructor(
         val p = page.coerceIn(0, pageCount - 1)
         scroller.forceFinished(true)
         flinging = false
-        ty = -(pageTops[p] - pagePad) * zoom
+        ty = viewT - (pageTops[p] - pagePad) * zoom
         clampTransform()
         invalidate()
         scheduleDetail()
@@ -364,7 +410,7 @@ class DocumentView @JvmOverloads constructor(
 
     private fun relayout() {
         val src = source
-        val w = width
+        val w = width - insetL - insetR
         if (src == null || w <= 0 || pageCount == 0) {
             pageW = 0f
             pageHeights = FloatArray(0)
@@ -394,18 +440,18 @@ class DocumentView @JvmOverloads constructor(
             val p = pendingInitialPage.coerceIn(0, pageCount - 1)
             pendingInitialPage = -1
             zoom = 1f
-            tx = 0f
-            ty = -(pageTops[p] - pagePad)
+            tx = viewL
+            ty = viewT - (pageTops[p] - pagePad)
         }
         clampTransform()
     }
 
     private fun clampTransform() {
         zoom = zoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
-        val contentW = width * zoom
+        val contentW = viewW * zoom
         val contentH = docH * zoom
-        tx = if (contentW <= width) (width - contentW) / 2f else tx.coerceIn(width - contentW, 0f)
-        ty = if (contentH <= height) 0f else ty.coerceIn(height - contentH, 0f)
+        tx = if (contentW <= viewW) viewL + (viewW - contentW) / 2f else tx.coerceIn(viewR - contentW, viewL)
+        ty = if (contentH <= viewH) viewT else ty.coerceIn(viewB - contentH, viewT)
     }
 
     private fun docX(sx: Float) = (sx - tx) / zoom
@@ -435,10 +481,13 @@ class DocumentView @JvmOverloads constructor(
         lastFrameTime = now
         tapeAnimating = false
 
-        val first = max(0, pageIndexAtDocY(-ty / zoom))
-        val last = max(first, pageIndexAtDocY((height - ty) / zoom))
+        val first = max(0, pageIndexAtDocY((viewT - ty) / zoom))
+        val last = max(first, pageIndexAtDocY((viewB - ty) / zoom))
+        canvas.save()
+        canvas.clipRect(viewL, viewT, viewR, viewB)
         for (i in first..last) drawPage(canvas, src, i)
         drawTapeButtons(canvas, first, last)
+        canvas.restore()
         manageBaseJobs(src, first, last)
         reportVisiblePage()
         val laserActive = drawLaser(canvas, now)
@@ -643,7 +692,7 @@ class DocumentView @JvmOverloads constructor(
     }
 
     private fun reportVisiblePage() {
-        val center = pageIndexAtDocY((height / 2f - ty) / zoom)
+        val center = pageIndexAtDocY(((viewT + viewB) / 2f - ty) / zoom)
         if (center >= 0 && center != lastReportedPage) {
             lastReportedPage = center
             post { listener?.onVisiblePageChanged(center) }
@@ -700,8 +749,8 @@ class DocumentView @JvmOverloads constructor(
             invalidate()
             return
         }
-        val first = max(0, pageIndexAtDocY(-ty / zoom))
-        val last = max(first, pageIndexAtDocY((height - ty) / zoom))
+        val first = max(0, pageIndexAtDocY((viewT - ty) / zoom))
+        val last = max(first, pageIndexAtDocY((viewB - ty) / zoom))
         val tileIter = details.keys.iterator()
         while (tileIter.hasNext()) {
             val key = tileIter.next()
@@ -712,10 +761,10 @@ class DocumentView @JvmOverloads constructor(
             val sy = pageTops[i] * zoom + ty
             val sw = pageW * zoom
             val sh = pageHeights[i] * zoom
-            val visL = max(0f, -sx)
-            val visT = max(0f, -sy)
-            val visR = min(sw, width - sx)
-            val visB = min(sh, height - sy)
+            val visL = max(0f, viewL - sx)
+            val visT = max(0f, viewT - sy)
+            val visR = min(sw, viewR - sx)
+            val visB = min(sh, viewB - sy)
             if (visR - visL < 8f || visB - visT < 8f) continue
 
             val existing = details[i]
@@ -1042,7 +1091,7 @@ class DocumentView @JvmOverloads constructor(
         if (hypot(tmpCx - gsCx, tmpCy - gsCy) > touchSlop * 1.5f || abs(tmpSpan - gsSpan) > touchSlop * 1.5f) {
             gestureMoved = true
         }
-        if (gSpan > 1f) {
+        if (gSpan > 1f && !toolState.zoomLocked) {
             val docXAtFocus = (gCx - tx) / zoom
             val docYAtFocus = (gCy - ty) / zoom
             zoom = (zoom * tmpSpan / gSpan).coerceIn(MIN_ZOOM, MAX_ZOOM)
@@ -1059,12 +1108,13 @@ class DocumentView @JvmOverloads constructor(
 
     private fun fling(vx: Float, vy: Float) {
         if (hypot(vx, vy) < minFling) return
-        val contentW = width * zoom
+        val contentW = viewW * zoom
         val contentH = docH * zoom
-        val minX = if (contentW <= width) ((width - contentW) / 2f).roundToInt() else (width - contentW).roundToInt()
-        val maxX = if (contentW <= width) minX else 0
-        val minY = if (contentH <= height) 0 else (height - contentH).roundToInt()
-        scroller.fling(tx.roundToInt(), ty.roundToInt(), vx.roundToInt(), vy.roundToInt(), minX, maxX, minY, 0)
+        val minX = if (contentW <= viewW) (viewL + (viewW - contentW) / 2f).roundToInt() else (viewR - contentW).roundToInt()
+        val maxX = if (contentW <= viewW) minX else viewL.roundToInt()
+        val minY = if (contentH <= viewH) viewT.roundToInt() else (viewB - contentH).roundToInt()
+        val maxY = viewT.roundToInt()
+        scroller.fling(tx.roundToInt(), ty.roundToInt(), vx.roundToInt(), vy.roundToInt(), minX, maxX, minY, maxY)
         flinging = true
         postInvalidateOnAnimation()
     }
@@ -1099,6 +1149,7 @@ class DocumentView @JvmOverloads constructor(
         val x = event.getX(idx)
         val y = event.getY(idx)
         val tool = if (event.getToolType(idx) == MotionEvent.TOOL_TYPE_ERASER) ToolMode.ERASER else toolState.mode
+        if (x < viewL || x > viewR || y < viewT || y > viewB) return
         scroller.forceFinished(true)
         flinging = false
 
@@ -1126,6 +1177,18 @@ class DocumentView @JvmOverloads constructor(
         activePointerId = event.getPointerId(idx)
         drawPage = page
         mode = Mode.DRAW
+        downX = x
+        downY = y
+        lastDrawX = x
+        lastDrawY = y
+        drawMoved = false
+        temporaryEraser = false
+        removeCallbacks(longPressRunnable)
+        if (kind == Kind.FINGER && (tool == ToolMode.BALLPOINT || tool == ToolMode.FOUNTAIN ||
+                tool == ToolMode.HIGHLIGHTER || tool == ToolMode.TAPE)
+        ) {
+            postDelayed(longPressRunnable, LONG_PRESS_MS)
+        }
 
         when (tool) {
             ToolMode.BALLPOINT, ToolMode.FOUNTAIN, ToolMode.HIGHLIGHTER -> {
@@ -1163,6 +1226,12 @@ class DocumentView @JvmOverloads constructor(
     }
 
     private fun handleDrawSample(x: Float, y: Float, pressure: Float, time: Long) {
+        lastDrawX = x
+        lastDrawY = y
+        if (!drawMoved && hypot(x - downX, y - downY) > touchSlop * 1.5f) {
+            drawMoved = true
+            removeCallbacks(longPressRunnable)
+        }
         when (activeTool) {
             ToolMode.LASER -> addLaserPoint(x, y, time)
             ToolMode.ERASER -> {
@@ -1296,6 +1365,7 @@ class DocumentView @JvmOverloads constructor(
     }
 
     private fun finishDrawing(commit: Boolean) {
+        removeCallbacks(longPressRunnable)
         val page = drawPage
         when (activeTool) {
             ToolMode.BALLPOINT, ToolMode.FOUNTAIN, ToolMode.HIGHLIGHTER -> {
@@ -1361,11 +1431,43 @@ class DocumentView @JvmOverloads constructor(
         mode = Mode.NONE
         activePointerId = -1
         drawPage = -1
+        if (temporaryEraser) {
+            temporaryEraser = false
+            listener?.onTemporaryToolChanged(null)
+        }
         invalidate()
     }
 
     private fun cancelDrawing() {
         finishDrawing(false)
+    }
+
+    /**
+     * Holding a finger still turns the current tool into the eraser for this touch only.
+     * The selected tool is never changed, so lifting the finger simply returns to it.
+     */
+    private fun triggerTemporaryEraser() {
+        if (mode != Mode.DRAW || drawMoved) return
+        val page = drawPage
+        if (page < 0) return
+        val state = pages[page] ?: return
+        if (!state.loaded) return
+        when (activeTool) {
+            ToolMode.BALLPOINT, ToolMode.FOUNTAIN, ToolMode.HIGHLIGHTER, ToolMode.TAPE -> Unit
+            else -> return
+        }
+        livePoints.clear()
+        liveTape = null
+        activeTool = ToolMode.ERASER
+        temporaryEraser = true
+        eraseSession = EraseSession(page, state.strokes, state.tapes, state.texts)
+        cursorVisible = true
+        cursorX = lastDrawX
+        cursorY = lastDrawY
+        eraseTo(lastDrawX, lastDrawY)
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        listener?.onTemporaryToolChanged(ToolMode.ERASER)
+        invalidate()
     }
 
     private fun hitText(t: TextData, nx: Float, ny: Float, page: Int): Boolean {
@@ -1411,8 +1513,8 @@ class DocumentView @JvmOverloads constructor(
 
     private fun tapeButtonAt(x: Float, y: Float): String? {
         if (pageCount == 0 || pageW <= 0f) return null
-        val first = max(0, pageIndexAtDocY(-ty / zoom))
-        val last = max(first, pageIndexAtDocY((height - ty) / zoom))
+        val first = max(0, pageIndexAtDocY((viewT - ty) / zoom))
+        val last = max(first, pageIndexAtDocY((viewB - ty) / zoom))
         var found: String? = null
         var best = buttonTouchRadius
         for (i in first..last) {
@@ -1435,7 +1537,7 @@ class DocumentView @JvmOverloads constructor(
                 tapeButtonCenter(i, tape)
                 val cx = btnCenter[0]
                 val cy = btnCenter[1]
-                if (cx < -buttonRadius || cx > width + buttonRadius || cy < -buttonRadius || cy > height + buttonRadius) continue
+                if (cx < viewL - buttonRadius || cx > viewR + buttonRadius || cy < viewT - buttonRadius || cy > viewB + buttonRadius) continue
                 buttonFill.color = 0xEBFFFFFF.toInt()
                 canvas.drawCircle(cx, cy, buttonRadius, buttonFill)
                 buttonStroke.color = 0x66000000
@@ -1480,6 +1582,7 @@ class DocumentView @JvmOverloads constructor(
         const val MAX_TILE_PIXELS = 4_500_000L
         const val MIN_POINT_DIST = 0.5f
         const val MIN_TAPE_PX = 5f
+        const val LONG_PRESS_MS = 500L
         const val LASER_MAX_POINTS = 400
         const val LASER_BUCKETS = 14
         const val TWO_FINGER_TAP_MS = 260L

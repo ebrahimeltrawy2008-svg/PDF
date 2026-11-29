@@ -129,7 +129,7 @@ val TapePalette: List<Color> = listOf(
 )
 
 // Glass toolbar
-val GlassLight = Color(0xF2FFFCF4)
+val GlassLight = Color(0xD9FFFCF4)
 val GlassLightBorder = Color(0x33FFFFFF)
-val GlassDark = Color(0xF016161A)
+val GlassDark = Color(0xD916161A)
 val GlassDarkBorder = Color(0x22FFFFFF)

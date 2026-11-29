@@ -10,23 +10,34 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -50,13 +61,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -66,11 +85,15 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.studynotes.app.R
+import com.studynotes.app.StudyNotesApp
 import com.studynotes.app.data.model.TextData
+import com.studynotes.app.data.model.ToolMode
+import com.studynotes.app.data.model.ToolbarEdge
 import com.studynotes.app.pdf.PdfPageSource
 import com.studynotes.app.ui.components.GlassSurface
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 private data class TextEditorState(
     val page: Int,
@@ -91,12 +114,14 @@ fun PdfViewerScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val settings = (context.applicationContext as StudyNotesApp).settings
 
     val document by viewModel.document.collectAsStateWithLifecycle()
     val pages by viewModel.pages.collectAsStateWithLifecycle()
     val toolState by viewModel.toolState.collectAsStateWithLifecycle()
     val revealed by viewModel.revealedTapeIds.collectAsStateWithLifecycle()
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
+    val edge by settings.toolbarEdge.collectAsStateWithLifecycle(initialValue = ToolbarEdge.TOP)
 
     var source by remember { mutableStateOf<PdfPageSource?>(null) }
     var openFailed by remember { mutableStateOf(false) }
@@ -109,6 +134,28 @@ fun PdfViewerScreen(
     var jumpPage by remember { mutableIntStateOf(0) }
     var jumpNonce by remember { mutableIntStateOf(0) }
     var textEditor by remember { mutableStateOf<TextEditorState?>(null) }
+    var temporaryTool by remember { mutableStateOf<ToolMode?>(null) }
+
+    // ---- Toolbar docking: drag state and the space reserved for it ----
+    val density = LocalDensity.current
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    var dragging by remember { mutableStateOf(false) }
+    var dragOffset by remember { mutableStateOf(Offset.Zero) }
+    var dragTarget by remember { mutableStateOf<ToolbarEdge?>(null) }
+    var dockBounds by remember { mutableStateOf<Rect?>(null) }
+    var dockBoundsEdge by remember { mutableStateOf<ToolbarEdge?>(null) }
+
+    val gapPx = with(density) { 2.dp.roundToPx() }
+    val bounds = dockBounds
+    val boundsValid = chromeVisible && bounds != null && dockBoundsEdge == edge
+    val insetTopTarget = if (boundsValid && edge == ToolbarEdge.TOP) bounds!!.bottom.roundToInt() + gapPx else 0
+    val insetBottomTarget = if (boundsValid && edge == ToolbarEdge.BOTTOM) containerSize.height - bounds!!.top.roundToInt() + gapPx else 0
+    val insetLeftTarget = if (boundsValid && edge == ToolbarEdge.LEFT) bounds!!.right.roundToInt() + gapPx else 0
+    val insetRightTarget = if (boundsValid && edge == ToolbarEdge.RIGHT) containerSize.width - bounds!!.left.roundToInt() + gapPx else 0
+    val insetTop by animateIntAsState(insetTopTarget.coerceAtLeast(0), label = "insetTop")
+    val insetBottom by animateIntAsState(insetBottomTarget.coerceAtLeast(0), label = "insetBottom")
+    val insetLeft by animateIntAsState(insetLeftTarget.coerceAtLeast(0), label = "insetLeft")
+    val insetRight by animateIntAsState(insetRightTarget.coerceAtLeast(0), label = "insetRight")
 
     // Full screen while reading: hide status/navigation bars (swipe from an edge to peek) and keep the screen on.
     val hostView = LocalView.current
@@ -184,6 +231,7 @@ fun PdfViewerScreen(
     val pageTint = if (isDark) 0xFFE9E6DF.toInt() else 0xFFFFF9EC.toInt()
     val pageCount = document?.pageCount ?: 0
     val activeState = pages[activePage]
+    val verticalBar = edge == ToolbarEdge.LEFT || edge == ToolbarEdge.RIGHT
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -196,6 +244,7 @@ fun PdfViewerScreen(
             Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                .onSizeChanged { containerSize = it }
         ) {
             DrawingCanvas(
                 source = source,
@@ -235,6 +284,11 @@ fun PdfViewerScreen(
                 jumpPage = jumpPage,
                 jumpNonce = jumpNonce,
                 onTwoFingerTap = { viewModel.undo(activePage) },
+                onTemporaryToolChanged = { tool -> temporaryTool = tool },
+                insetLeft = insetLeft,
+                insetTop = insetTop,
+                insetRight = insetRight,
+                insetBottom = insetBottom,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -262,22 +316,59 @@ fun PdfViewerScreen(
                 }
             }
 
+            // Where the toolbar will land when released.
+            val target = dragTarget
+            if (dragging && target != null) {
+                val marker = Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+                when (target) {
+                    ToolbarEdge.TOP -> Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(6.dp).then(marker))
+                    ToolbarEdge.BOTTOM -> Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(6.dp).then(marker))
+                    ToolbarEdge.LEFT -> Box(Modifier.align(Alignment.CenterStart).fillMaxHeight().width(6.dp).then(marker))
+                    ToolbarEdge.RIGHT -> Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(6.dp).then(marker))
+                }
+            }
+
+            val enter: EnterTransition = when (edge) {
+                ToolbarEdge.TOP -> slideInVertically { -it } + fadeIn()
+                ToolbarEdge.BOTTOM -> slideInVertically { it } + fadeIn()
+                ToolbarEdge.LEFT -> slideInHorizontally { -it } + fadeIn()
+                ToolbarEdge.RIGHT -> slideInHorizontally { it } + fadeIn()
+            }
+            val exit: ExitTransition = when (edge) {
+                ToolbarEdge.TOP -> slideOutVertically { -it } + fadeOut()
+                ToolbarEdge.BOTTOM -> slideOutVertically { it } + fadeOut()
+                ToolbarEdge.LEFT -> slideOutHorizontally { -it } + fadeOut()
+                ToolbarEdge.RIGHT -> slideOutHorizontally { it } + fadeOut()
+            }
+            val dockModifier = when (edge) {
+                ToolbarEdge.TOP -> Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                ToolbarEdge.BOTTOM -> Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                ToolbarEdge.LEFT -> Modifier.align(Alignment.CenterStart).fillMaxHeight()
+                ToolbarEdge.RIGHT -> Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+            }
+
             AnimatedVisibility(
                 visible = chromeVisible,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .statusBarsPadding(),
-                enter = slideInVertically { -it } + fadeIn(),
-                exit = slideOutVertically { -it } + fadeOut()
+                modifier = dockModifier.offset { IntOffset(dragOffset.x.roundToInt(), dragOffset.y.roundToInt()) },
+                enter = enter,
+                exit = exit
             ) {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                Box(
+                    modifier = Modifier.onGloballyPositioned {
+                        if (!dragging) {
+                            dockBounds = it.boundsInRoot()
+                            dockBoundsEdge = edge
+                        }
+                    }
+                ) {
                     CompactToolbar(
+                        edge = edge,
                         pageLabel = stringResource(R.string.page_indicator, currentPage + 1, pageCount),
                         onPageClick = { if (pageCount > 0) showGoTo = true },
                         canUndo = activeState?.canUndo == true,
                         canRedo = activeState?.canRedo == true,
                         toolState = toolState,
+                        highlightedTool = temporaryTool ?: toolState.mode,
                         onBack = onBack,
                         onUndo = { viewModel.undo(activePage) },
                         onRedo = { viewModel.redo(activePage) },
@@ -292,16 +383,39 @@ fun PdfViewerScreen(
                         onClearPage = { confirmClear = true },
                         onTogglePalm = { viewModel.updateTool { it.copy(palmRejection = !it.palmRejection) } },
                         onHideToolbars = { chromeVisible = false },
-                        modifier = Modifier.widthIn(max = 640.dp)
+                        onDragStart = {
+                            dragging = true
+                            dragTarget = edge
+                        },
+                        onDrag = { delta, rootPosition ->
+                            dragOffset += delta
+                            dragTarget = nearestEdge(rootPosition, containerSize)
+                        },
+                        onDragEnd = {
+                            val landing = dragTarget ?: edge
+                            dragging = false
+                            dragOffset = Offset.Zero
+                            dragTarget = null
+                            if (landing != edge) scope.launch { settings.setToolbarEdge(landing) }
+                        },
+                        modifier = if (verticalBar) Modifier.fillMaxHeight() else Modifier.fillMaxWidth()
                     )
                 }
             }
 
+            // Small button that brings the toolbar back when it is hidden.
+            val showButtonAlignment = when (edge) {
+                ToolbarEdge.TOP -> Alignment.TopEnd
+                ToolbarEdge.BOTTOM -> Alignment.BottomEnd
+                ToolbarEdge.LEFT -> Alignment.TopStart
+                ToolbarEdge.RIGHT -> Alignment.TopEnd
+            }
             AnimatedVisibility(
                 visible = !chromeVisible,
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
+                    .align(showButtonAlignment)
                     .statusBarsPadding()
+                    .navigationBarsPadding()
                     .padding(10.dp),
                 enter = fadeIn(),
                 exit = fadeOut()
@@ -309,7 +423,12 @@ fun PdfViewerScreen(
                 GlassSurface(shape = CircleShape) {
                     IconButton(onClick = { chromeVisible = true }) {
                         Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            imageVector = when (edge) {
+                                ToolbarEdge.TOP -> Icons.Rounded.KeyboardArrowDown
+                                ToolbarEdge.BOTTOM -> Icons.Rounded.KeyboardArrowUp
+                                ToolbarEdge.LEFT -> Icons.Rounded.ChevronRight
+                                ToolbarEdge.RIGHT -> Icons.Rounded.ChevronLeft
+                            },
                             contentDescription = stringResource(R.string.show_toolbars)
                         )
                     }
@@ -394,6 +513,21 @@ fun PdfViewerScreen(
             },
             confirmButton = {}
         )
+    }
+}
+
+/** The screen border closest to [point]. */
+private fun nearestEdge(point: Offset, size: IntSize): ToolbarEdge {
+    val toTop = point.y
+    val toBottom = size.height - point.y
+    val toLeft = point.x
+    val toRight = size.width - point.x
+    val nearest = minOf(minOf(toTop, toBottom), minOf(toLeft, toRight))
+    return when (nearest) {
+        toTop -> ToolbarEdge.TOP
+        toBottom -> ToolbarEdge.BOTTOM
+        toLeft -> ToolbarEdge.LEFT
+        else -> ToolbarEdge.RIGHT
     }
 }
 

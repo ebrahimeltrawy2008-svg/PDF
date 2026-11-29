@@ -97,4 +97,5 @@
     <string name="size_small">صغير</string>
     <string name="size_medium">متوسط</string>
     <string name="size_large">كبير</string>
+    <string name="zoom_lock">قفل التكبير</string>
 </resources>

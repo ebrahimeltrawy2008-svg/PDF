@@ -10,6 +10,7 @@ import com.studynotes.app.data.model.PageEditState
 import com.studynotes.app.data.model.StrokeData
 import com.studynotes.app.data.model.TapeData
 import com.studynotes.app.data.model.TextData
+import com.studynotes.app.data.model.ToolMode
 import com.studynotes.app.data.model.ToolState
 import com.studynotes.app.pdf.PdfPageSource
 
@@ -33,6 +34,11 @@ fun DrawingCanvas(
     jumpPage: Int,
     jumpNonce: Int,
     onTwoFingerTap: () -> Unit,
+    onTemporaryToolChanged: (ToolMode?) -> Unit,
+    insetLeft: Int = 0,
+    insetTop: Int = 0,
+    insetRight: Int = 0,
+    insetBottom: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val visibleCallback by rememberUpdatedState(onVisiblePageChanged)
@@ -44,6 +50,7 @@ fun DrawingCanvas(
     val textRequestCallback by rememberUpdatedState(onTextRequested)
     val textMovedCallback by rememberUpdatedState(onTextMoved)
     val twoFingerCallback by rememberUpdatedState(onTwoFingerTap)
+    val temporaryToolCallback by rememberUpdatedState(onTemporaryToolChanged)
 
     val listener = remember {
         object : DocumentView.Listener {
@@ -65,6 +72,7 @@ fun DrawingCanvas(
             override fun onTextMoved(page: Int, text: TextData) = textMovedCallback(page, text)
             override fun onTapeTapped(tapeId: String) = tapTapeCallback(tapeId)
             override fun onTwoFingerTap() = twoFingerCallback()
+            override fun onTemporaryToolChanged(tool: ToolMode?) = temporaryToolCallback(tool)
         }
     }
 
@@ -77,6 +85,7 @@ fun DrawingCanvas(
             view.setToolState(toolState)
             view.setRevealedTapes(revealedTapeIds)
             view.setPages(pages)
+            view.setContentInsets(insetLeft, insetTop, insetRight, insetBottom)
             view.setSource(source, initialPage)
             view.setJumpRequest(jumpPage, jumpNonce)
         }
