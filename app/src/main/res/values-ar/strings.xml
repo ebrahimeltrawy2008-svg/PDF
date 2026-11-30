@@ -98,4 +98,10 @@
     <string name="size_medium">متوسط</string>
     <string name="size_large">كبير</string>
     <string name="zoom_lock">قفل التكبير</string>
+    <string name="tool_image">صورة</string>
+    <string name="image_hint">المس الصفحة لوضع صورة</string>
+    <string name="image_import_failed">تعذّرت إضافة هذه الصورة</string>
+    <string name="font_size">حجم الخط</string>
+    <string name="font_smaller">تصغير الخط</string>
+    <string name="font_larger">تكبير الخط</string>
 </resources>
