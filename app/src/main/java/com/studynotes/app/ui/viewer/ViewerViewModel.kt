@@ -10,6 +10,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.studynotes.app.StudyNotesApp
 import com.studynotes.app.data.AppRepository
 import com.studynotes.app.data.local.entity.DocumentEntity
+import com.studynotes.app.data.model.ImageData
 import com.studynotes.app.data.model.PageAnnotations
 import com.studynotes.app.data.model.PageEditState
 import com.studynotes.app.data.model.PageSnapshot
@@ -76,6 +77,7 @@ class ViewerViewModel(
                         strokes = data.strokes,
                         tapes = data.tapes,
                         texts = data.texts,
+                        images = data.images,
                         loaded = true
                     ))
                 }
@@ -171,28 +173,50 @@ class ViewerViewModel(
         }
     }
 
+    fun addImage(pageIndex: Int, image: ImageData) {
+        edit(pageIndex) { s -> s.copy(images = s.images + image) }
+    }
+
+    fun updateImage(pageIndex: Int, image: ImageData) {
+        edit(pageIndex) { s ->
+            if (s.images.none { it.id == image.id }) null
+            else s.copy(images = s.images.map { if (it.id == image.id) image else it })
+        }
+    }
+
+    fun removeImage(pageIndex: Int, imageId: String) {
+        edit(pageIndex) { s ->
+            val remaining = s.images.filterNot { it.id == imageId }
+            if (remaining.size == s.images.size) null else s.copy(images = remaining)
+        }
+    }
+
     /** One undo step for the eraser: removes strokes/tapes/texts and inserts the surviving stroke pieces. */
     fun eraseElements(
         pageIndex: Int,
         removeStrokeIds: Set<String>,
         removeTapeIds: Set<String>,
         removeTextIds: Set<String>,
+        removeImageIds: Set<String>,
         addStrokes: List<StrokeData>
     ) {
-        if (removeStrokeIds.isEmpty() && removeTapeIds.isEmpty() && removeTextIds.isEmpty() && addStrokes.isEmpty()) return
+        if (removeStrokeIds.isEmpty() && removeTapeIds.isEmpty() && removeTextIds.isEmpty() &&
+            removeImageIds.isEmpty() && addStrokes.isEmpty()
+        ) return
         edit(pageIndex) { s ->
             s.copy(
                 strokes = s.strokes.filterNot { it.id in removeStrokeIds } + addStrokes,
                 tapes = s.tapes.filterNot { it.id in removeTapeIds },
-                texts = s.texts.filterNot { it.id in removeTextIds }
+                texts = s.texts.filterNot { it.id in removeTextIds },
+                images = s.images.filterNot { it.id in removeImageIds }
             )
         }
     }
 
     fun clearPage(pageIndex: Int) {
         edit(pageIndex) { s ->
-            if (s.strokes.isEmpty() && s.tapes.isEmpty() && s.texts.isEmpty()) null
-            else PageSnapshot(emptyList(), emptyList(), emptyList())
+            if (s.strokes.isEmpty() && s.tapes.isEmpty() && s.texts.isEmpty() && s.images.isEmpty()) null
+            else PageSnapshot(emptyList(), emptyList(), emptyList(), emptyList())
         }
     }
 
@@ -207,8 +231,9 @@ class ViewerViewModel(
                 strokes = previous.strokes,
                 tapes = previous.tapes,
                 texts = previous.texts,
+                images = previous.images,
                 undoStack = current.undoStack.dropLast(1),
-                redoStack = current.redoStack + PageSnapshot(current.strokes, current.tapes, current.texts)
+                redoStack = current.redoStack + PageSnapshot(current.strokes, current.tapes, current.texts, current.images)
             ))
         }
         if (changed) markDirty(pageIndex)
@@ -225,7 +250,8 @@ class ViewerViewModel(
                 strokes = next.strokes,
                 tapes = next.tapes,
                 texts = next.texts,
-                undoStack = (current.undoStack + PageSnapshot(current.strokes, current.tapes, current.texts)).takeLast(MAX_UNDO),
+                images = next.images,
+                undoStack = (current.undoStack + PageSnapshot(current.strokes, current.tapes, current.texts, current.images)).takeLast(MAX_UNDO),
                 redoStack = current.redoStack.dropLast(1)
             ))
         }
@@ -238,13 +264,14 @@ class ViewerViewModel(
             changed = false
             val current = map[pageIndex] ?: return@update map
             if (!current.loaded) return@update map
-            val before = PageSnapshot(current.strokes, current.tapes, current.texts)
+            val before = PageSnapshot(current.strokes, current.tapes, current.texts, current.images)
             val next = transform(before) ?: return@update map
             changed = true
             map + (pageIndex to current.copy(
                 strokes = next.strokes,
                 tapes = next.tapes,
                 texts = next.texts,
+                images = next.images,
                 undoStack = (current.undoStack + before).takeLast(MAX_UNDO),
                 redoStack = emptyList()
             ))
@@ -299,7 +326,7 @@ class ViewerViewModel(
             repository.savePageAnnotations(
                 documentId,
                 pageIndex,
-                PageAnnotations(state.strokes, state.tapes, state.texts)
+                PageAnnotations(state.strokes, state.tapes, state.texts, state.images)
             )
         }
     }
@@ -316,7 +343,7 @@ class ViewerViewModel(
                 repository.savePageAnnotations(
                     documentId,
                     pageIndex,
-                    PageAnnotations(state.strokes, state.tapes, state.texts)
+                    PageAnnotations(state.strokes, state.tapes, state.texts, state.images)
                 )
             }
         }
@@ -326,7 +353,7 @@ class ViewerViewModel(
     suspend fun snapshotAllAnnotations(): Map<Int, PageAnnotations> {
         val result = repository.getAllPageAnnotations(documentId).toMutableMap()
         _pages.value.forEach { (index, state) ->
-            if (state.loaded) result[index] = PageAnnotations(state.strokes, state.tapes, state.texts)
+            if (state.loaded) result[index] = PageAnnotations(state.strokes, state.tapes, state.texts, state.images)
         }
         return result.filterValues { !it.isEmpty }
     }

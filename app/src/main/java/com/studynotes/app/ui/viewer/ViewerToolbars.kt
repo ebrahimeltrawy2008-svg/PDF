@@ -1,5 +1,6 @@
 package com.studynotes.app.ui.viewer
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +27,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoFixNormal
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Check
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.Highlight
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lens
@@ -45,16 +48,16 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.Redo
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.School
-import androidx.compose.material.icons.rounded.Texture
 import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Texture
 import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -74,9 +77,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.toArgb
@@ -101,17 +106,33 @@ import com.studynotes.app.ui.theme.LaserCyan
 import com.studynotes.app.ui.theme.LaserRed
 import com.studynotes.app.ui.theme.TapePalette
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 private val PEN_SIZES = listOf(2f, 4.5f, 9f)
 private val HIGHLIGHT_SIZES = listOf(10f, 18f, 30f)
 private val ERASER_SIZES = listOf(20f, 40f, 80f)
-val TEXT_SIZES = listOf(16f, 24f, 36f)
+private val TEXT_SIZE_PRESETS = listOf(16f, 24f, 36f)
+private val TRAY_SHAPE = RoundedCornerShape(18.dp)
+
+@Composable
+private fun trayColor(): Color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.62f)
+
+/** Hairline on the side of the bar that faces the page. */
+private fun Modifier.edgeLine(edge: ToolbarEdge, color: Color): Modifier = drawBehind {
+    val w = 1.dp.toPx()
+    when (edge) {
+        ToolbarEdge.TOP -> drawLine(color, Offset(0f, size.height - w / 2f), Offset(size.width, size.height - w / 2f), w)
+        ToolbarEdge.BOTTOM -> drawLine(color, Offset(0f, w / 2f), Offset(size.width, w / 2f), w)
+        ToolbarEdge.LEFT -> drawLine(color, Offset(size.width - w / 2f, 0f), Offset(size.width - w / 2f, size.height), w)
+        ToolbarEdge.RIGHT -> drawLine(color, Offset(w / 2f, 0f), Offset(w / 2f, size.height), w)
+    }
+}
 
 /**
  * Full-width (or full-height) glass toolbar that can be docked to any screen border.
- * On the top/bottom edge it has two rows; on the left/right edge the same content is laid out as two columns.
- * Drag the grip handle to move it; the caller snaps it to the nearest border.
+ * Top/bottom: two rows. Left/right: the same content as two columns.
+ * Drag the grip to move it; the caller snaps it to the nearest border.
  */
 @Composable
 fun CompactToolbar(
@@ -139,155 +160,269 @@ fun CompactToolbar(
     modifier: Modifier = Modifier
 ) {
     val vertical = edge == ToolbarEdge.LEFT || edge == ToolbarEdge.RIGHT
+    val line = MaterialTheme.colorScheme.outlineVariant
+    val sheen = if (vertical) {
+        Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.10f), Color.Transparent))
+    } else {
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.12f), Color.Transparent))
+    }
     GlassSurface(
-        modifier = modifier,
+        modifier = modifier.edgeLine(edge, line),
         shape = RectangleShape,
-        shadowElevation = 6.dp
+        shadowElevation = 8.dp
     ) {
-        if (vertical) {
-            Row(
-                modifier = Modifier
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 2.dp, vertical = 4.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .width(44.dp)
-                        .fillMaxHeight()
-                        .verticalScroll(rememberScrollState()),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    DragHandle(onDragStart, onDrag, onDragEnd)
-                    MiniIconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.back), modifier = Modifier.size(20.dp))
-                    }
-                    PageChip(text = pageLabel.substringBefore(' '), onClick = onPageClick)
-                    if (!toolState.studyMode) {
-                        ToolButtons(toolState, highlightedTool, onToolSelected)
-                    }
-                    ActionButtons(toolState, onToolUpdate, onToggleStudy, onExport, onClearPage, onTogglePalm)
-                }
-                Box(
-                    Modifier
-                        .padding(horizontal = 2.dp)
-                        .width(1.dp)
-                        .fillMaxHeight()
-                        .background(MaterialTheme.colorScheme.outlineVariant)
+        Box(
+            modifier = (if (vertical) Modifier.fillMaxHeight() else Modifier.fillMaxWidth()).background(sheen)
+        ) {
+            if (vertical) {
+                VerticalBar(
+                    edge, pageLabel, onPageClick, canUndo, canRedo, toolState, highlightedTool,
+                    onBack, onUndo, onRedo, onToolSelected, onToolUpdate, onToggleStudy, onHideAllTapes,
+                    onExport, onClearPage, onTogglePalm, onHideToolbars, onDragStart, onDrag, onDragEnd
                 )
-                Column(
-                    modifier = Modifier
-                        .width(44.dp)
-                        .fillMaxHeight()
-                        .verticalScroll(rememberScrollState()),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    HideButton(edge, onHideToolbars)
-                    if (toolState.studyMode) {
-                        MiniIconButton(onClick = onHideAllTapes) {
-                            Icon(Icons.Rounded.VisibilityOff, contentDescription = stringResource(R.string.hide_all_tapes), modifier = Modifier.size(20.dp))
-                        }
-                    } else {
-                        MiniIconButton(onClick = onUndo, enabled = canUndo) {
-                            Icon(Icons.Rounded.Undo, contentDescription = stringResource(R.string.undo), modifier = Modifier.size(20.dp))
-                        }
-                        MiniIconButton(onClick = onRedo, enabled = canRedo) {
-                            Icon(Icons.Rounded.Redo, contentDescription = stringResource(R.string.redo), modifier = Modifier.size(20.dp))
-                        }
-                        Box(
-                            Modifier
-                                .width(20.dp)
-                                .height(1.dp)
-                                .background(MaterialTheme.colorScheme.outlineVariant)
-                        )
-                        ToolOptions(toolState, onToolUpdate, vertical = true)
+            } else {
+                HorizontalBar(
+                    edge, pageLabel, onPageClick, canUndo, canRedo, toolState, highlightedTool,
+                    onBack, onUndo, onRedo, onToolSelected, onToolUpdate, onToggleStudy, onHideAllTapes,
+                    onExport, onClearPage, onTogglePalm, onHideToolbars, onDragStart, onDrag, onDragEnd
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HorizontalBar(
+    edge: ToolbarEdge,
+    pageLabel: String,
+    onPageClick: () -> Unit,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    toolState: ToolState,
+    highlightedTool: ToolMode,
+    onBack: () -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onToolSelected: (ToolMode) -> Unit,
+    onToolUpdate: ((ToolState) -> ToolState) -> Unit,
+    onToggleStudy: () -> Unit,
+    onHideAllTapes: () -> Unit,
+    onExport: () -> Unit,
+    onClearPage: () -> Unit,
+    onTogglePalm: () -> Unit,
+    onHideToolbars: () -> Unit,
+    onDragStart: () -> Unit,
+    onDrag: (Offset, Offset) -> Unit,
+    onDragEnd: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .then(if (edge == ToolbarEdge.TOP) Modifier.statusBarsPadding() else Modifier.navigationBarsPadding())
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            DragHandle(onDragStart, onDrag, onDragEnd)
+            MiniIconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.back), modifier = Modifier.size(20.dp))
+            }
+            PageChip(text = pageLabel, onClick = onPageClick)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                if (toolState.studyMode) {
+                    Text(
+                        text = stringResource(R.string.study_mode),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .clip(TRAY_SHAPE)
+                            .background(trayColor())
+                            .horizontalScroll(rememberScrollState())
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ToolButtons(highlightedTool, onToolSelected)
                     }
                 }
             }
-        } else {
-            Column(
+            Row(
                 modifier = Modifier
-                    .then(if (edge == ToolbarEdge.TOP) Modifier.statusBarsPadding() else Modifier.navigationBarsPadding())
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .clip(TRAY_SHAPE)
+                    .background(trayColor())
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    DragHandle(onDragStart, onDrag, onDragEnd)
-                    MiniIconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.back), modifier = Modifier.size(20.dp))
-                    }
-                    PageChip(text = pageLabel, onClick = onPageClick)
-                    if (toolState.studyMode) {
-                        Text(
-                            text = stringResource(R.string.study_mode),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 8.dp)
-                        )
-                    } else {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            ToolButtons(toolState, highlightedTool, onToolSelected)
-                        }
-                    }
-                    ActionButtons(toolState, onToolUpdate, onToggleStudy, onExport, onClearPage, onTogglePalm)
+                ActionButtons(toolState, onToolUpdate, onToggleStudy, onExport, onClearPage, onTogglePalm)
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (toolState.studyMode) {
+                Text(
+                    text = stringResource(R.string.study_mode_hint),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 6.dp)
+                )
+                FilledTonalButton(onClick = onHideAllTapes, modifier = Modifier.height(34.dp)) {
+                    Text(stringResource(R.string.hide_all_tapes), style = MaterialTheme.typography.labelMedium)
                 }
+            } else {
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(40.dp),
+                        .clip(TRAY_SHAPE)
+                        .background(trayColor())
+                        .padding(horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (toolState.studyMode) {
-                        Text(
-                            text = stringResource(R.string.study_mode_hint),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(start = 10.dp)
-                        )
-                        FilledTonalButton(onClick = onHideAllTapes, modifier = Modifier.height(32.dp)) {
-                            Text(stringResource(R.string.hide_all_tapes), style = MaterialTheme.typography.labelMedium)
-                        }
-                        Spacer(Modifier.width(6.dp))
-                    } else {
-                        MiniIconButton(onClick = onUndo, enabled = canUndo) {
-                            Icon(Icons.Rounded.Undo, contentDescription = stringResource(R.string.undo), modifier = Modifier.size(20.dp))
-                        }
-                        MiniIconButton(onClick = onRedo, enabled = canRedo) {
-                            Icon(Icons.Rounded.Redo, contentDescription = stringResource(R.string.redo), modifier = Modifier.size(20.dp))
-                        }
-                        Box(
-                            Modifier
-                                .padding(horizontal = 6.dp)
-                                .width(1.dp)
-                                .height(20.dp)
-                                .background(MaterialTheme.colorScheme.outlineVariant)
-                        )
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .horizontalScroll(rememberScrollState()),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            ToolOptions(toolState, onToolUpdate, vertical = false)
-                        }
+                    MiniIconButton(onClick = onUndo, enabled = canUndo) {
+                        Icon(Icons.Rounded.Undo, contentDescription = stringResource(R.string.undo), modifier = Modifier.size(20.dp))
                     }
-                    HideButton(edge, onHideToolbars)
+                    MiniIconButton(onClick = onRedo, enabled = canRedo) {
+                        Icon(Icons.Rounded.Redo, contentDescription = stringResource(R.string.redo), modifier = Modifier.size(20.dp))
+                    }
+                }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    Row(
+                        modifier = Modifier
+                            .clip(TRAY_SHAPE)
+                            .background(trayColor())
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ToolOptions(toolState, onToolUpdate, vertical = false)
+                    }
+                }
+            }
+            HideButton(edge, onHideToolbars)
+        }
+    }
+}
+
+@Composable
+private fun VerticalBar(
+    edge: ToolbarEdge,
+    pageLabel: String,
+    onPageClick: () -> Unit,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    toolState: ToolState,
+    highlightedTool: ToolMode,
+    onBack: () -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onToolSelected: (ToolMode) -> Unit,
+    onToolUpdate: ((ToolState) -> ToolState) -> Unit,
+    onToggleStudy: () -> Unit,
+    onHideAllTapes: () -> Unit,
+    onExport: () -> Unit,
+    onClearPage: () -> Unit,
+    onTogglePalm: () -> Unit,
+    onHideToolbars: () -> Unit,
+    onDragStart: () -> Unit,
+    onDrag: (Offset, Offset) -> Unit,
+    onDragEnd: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .width(46.dp)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            DragHandle(onDragStart, onDrag, onDragEnd)
+            MiniIconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.back), modifier = Modifier.size(20.dp))
+            }
+            PageChip(text = pageLabel.substringBefore(' '), onClick = onPageClick)
+            if (!toolState.studyMode) {
+                Column(
+                    modifier = Modifier
+                        .clip(TRAY_SHAPE)
+                        .background(trayColor())
+                        .padding(3.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    ToolButtons(highlightedTool, onToolSelected)
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .clip(TRAY_SHAPE)
+                    .background(trayColor())
+                    .padding(3.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                ActionButtons(toolState, onToolUpdate, onToggleStudy, onExport, onClearPage, onTogglePalm)
+            }
+        }
+        Column(
+            modifier = Modifier
+                .width(46.dp)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            HideButton(edge, onHideToolbars)
+            if (toolState.studyMode) {
+                MiniIconButton(onClick = onHideAllTapes) {
+                    Icon(Icons.Rounded.VisibilityOff, contentDescription = stringResource(R.string.hide_all_tapes), modifier = Modifier.size(20.dp))
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .clip(TRAY_SHAPE)
+                        .background(trayColor())
+                        .padding(vertical = 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    MiniIconButton(onClick = onUndo, enabled = canUndo) {
+                        Icon(Icons.Rounded.Undo, contentDescription = stringResource(R.string.undo), modifier = Modifier.size(20.dp))
+                    }
+                    MiniIconButton(onClick = onRedo, enabled = canRedo) {
+                        Icon(Icons.Rounded.Redo, contentDescription = stringResource(R.string.redo), modifier = Modifier.size(20.dp))
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .clip(TRAY_SHAPE)
+                        .background(trayColor())
+                        .padding(horizontal = 4.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ToolOptions(toolState, onToolUpdate, vertical = true)
                 }
             }
         }
@@ -306,7 +441,9 @@ private fun DragHandle(
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     Box(
         modifier = Modifier
-            .size(width = 32.dp, height = 36.dp)
+            .size(width = 34.dp, height = 36.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(trayColor())
             .onGloballyPositioned { coords = it }
             .pointerInput(Unit) {
                 detectDragGestures(
@@ -315,7 +452,8 @@ private fun DragHandle(
                     onDragCancel = { endState() },
                     onDrag = { change, amount ->
                         change.consume()
-                        val root = coords?.localToRoot(change.position) ?: change.position
+                        val attached = coords?.takeIf { it.isAttached }
+                        val root = attached?.localToRoot(change.position) ?: change.position
                         dragState(amount, root)
                     }
                 )
@@ -335,18 +473,19 @@ private fun DragHandle(
 private fun PageChip(text: String, onClick: () -> Unit) {
     Text(
         text = text,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurface,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSecondaryContainer,
         maxLines = 1,
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.8f))
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .padding(horizontal = 12.dp, vertical = 7.dp)
     )
 }
 
 @Composable
-private fun ToolButtons(toolState: ToolState, highlightedTool: ToolMode, onToolSelected: (ToolMode) -> Unit) {
+private fun ToolButtons(highlightedTool: ToolMode, onToolSelected: (ToolMode) -> Unit) {
     ToolMode.entries.forEach { mode ->
         ToolIconButton(
             icon = toolIcon(mode),
@@ -423,28 +562,34 @@ private fun HideButton(edge: ToolbarEdge, onClick: () -> Unit) {
         ToolbarEdge.RIGHT -> Icons.Rounded.ChevronRight
     }
     MiniIconButton(onClick = onClick) {
-        Icon(icon, contentDescription = stringResource(R.string.hide_toolbars), modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = stringResource(R.string.hide_toolbars), modifier = Modifier.size(22.dp))
     }
 }
 
 @Composable
 private fun MiniIconButton(onClick: () -> Unit, enabled: Boolean = true, content: @Composable () -> Unit) {
-    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(36.dp)) { content() }
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(38.dp)) { content() }
 }
 
 @Composable
 private fun ToolIconButton(icon: ImageVector, description: String, selected: Boolean, onClick: () -> Unit) {
-    val container = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
-    val tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    val container by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        label = "toolBackground"
+    )
+    val tint by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+        label = "toolTint"
+    )
     Box(
         modifier = Modifier
-            .size(36.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .size(38.dp)
+            .clip(RoundedCornerShape(14.dp))
             .background(container)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(imageVector = icon, contentDescription = description, tint = tint, modifier = Modifier.size(20.dp))
+        Icon(imageVector = icon, contentDescription = description, tint = tint, modifier = Modifier.size(21.dp))
     }
 }
 
@@ -456,6 +601,7 @@ private fun toolIcon(mode: ToolMode): ImageVector = when (mode) {
     ToolMode.LASER -> Icons.Rounded.RadioButtonChecked
     ToolMode.TAPE -> Icons.Rounded.CropSquare
     ToolMode.TEXT -> Icons.Rounded.TextFields
+    ToolMode.IMAGE -> Icons.Rounded.Image
     ToolMode.HAND -> Icons.Rounded.PanTool
 }
 
@@ -467,6 +613,7 @@ private fun toolLabel(mode: ToolMode): Int = when (mode) {
     ToolMode.LASER -> R.string.tool_laser
     ToolMode.TAPE -> R.string.tool_tape
     ToolMode.TEXT -> R.string.tool_text
+    ToolMode.IMAGE -> R.string.tool_image
     ToolMode.HAND -> R.string.tool_hand
 }
 
@@ -514,18 +661,45 @@ private fun ToolOptions(
         }
         ToolMode.TEXT -> {
             ColorDots(InkPalette, toolState.textColorArgb) { argb -> onToolUpdate { it.copy(textColorArgb = argb) } }
-            SizeDots(TEXT_SIZES, toolState.textSize) { v -> onToolUpdate { it.copy(textSize = v) } }
+            FontStepper(toolState.textSize) { v -> onToolUpdate { it.copy(textSize = v) } }
         }
-        ToolMode.HAND -> {
+        ToolMode.IMAGE, ToolMode.HAND -> {
             if (!vertical) {
                 Text(
-                    text = stringResource(R.string.hand_hint),
-                    style = MaterialTheme.typography.labelSmall,
+                    text = stringResource(if (toolState.mode == ToolMode.IMAGE) R.string.image_hint else R.string.hand_hint),
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun FontStepper(size: Float, onChange: (Float) -> Unit) {
+    val step = max(1f, (size * 0.1f).roundToInt().toFloat())
+    RoundButton(Icons.Rounded.Remove, stringResource(R.string.font_smaller)) { onChange((size - step).coerceAtLeast(6f)) }
+    Text(
+        text = size.roundToInt().toString(),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1
+    )
+    RoundButton(Icons.Rounded.Add, stringResource(R.string.font_larger)) { onChange((size + step).coerceAtMost(300f)) }
+}
+
+@Composable
+private fun RoundButton(icon: ImageVector, description: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = description, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
     }
 }
 
@@ -556,11 +730,11 @@ private fun ColorDots(colors: List<Color>, selectedArgb: Int, onSelect: (Int) ->
         val selected = argb == selectedArgb
         Box(
             modifier = Modifier
-                .size(24.dp)
+                .size(26.dp)
                 .clip(CircleShape)
                 .background(color)
                 .border(
-                    width = if (selected) 2.5.dp else 1.dp,
+                    width = if (selected) 3.dp else 1.dp,
                     color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                     shape = CircleShape
                 )
@@ -577,7 +751,7 @@ private fun SizeDots(presets: List<Float>, current: Float, onSelect: (Float) -> 
         val selected = index == selectedIndex
         Box(
             modifier = Modifier
-                .size(28.dp)
+                .size(30.dp)
                 .clip(CircleShape)
                 .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                 .clickable { onSelect(preset) },
@@ -660,7 +834,7 @@ fun TextEditDialog(
 ) {
     var text by remember { mutableStateOf(initialText) }
     var color by remember { mutableIntStateOf(initialColor) }
-    var size by remember { mutableFloatStateOf(initialSize) }
+    var size by remember { mutableFloatStateOf(initialSize.coerceIn(8f, 120f)) }
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
@@ -686,15 +860,18 @@ fun TextEditDialog(
                 ) {
                     ColorDots(InkPalette, color) { color = it }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val labels = listOf(R.string.size_small, R.string.size_medium, R.string.size_large)
-                    TEXT_SIZES.forEachIndexed { index, preset ->
-                        FilterChip(
-                            selected = abs(size - preset) < 0.5f,
-                            onClick = { size = preset },
-                            label = { Text(stringResource(labels[index])) }
-                        )
-                    }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = stringResource(R.string.font_size) + ": " + size.roundToInt(),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Slider(
+                        value = size,
+                        onValueChange = { size = it },
+                        valueRange = 8f..120f,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         },

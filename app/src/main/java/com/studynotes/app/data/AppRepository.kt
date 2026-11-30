@@ -137,11 +137,11 @@ class AppRepository(context: Context, db: AppDatabase) {
 
     suspend fun getPageAnnotations(documentId: Long, pageIndex: Int): PageAnnotations {
         val entity = annotationDao.getForPage(documentId, pageIndex) ?: return PageAnnotations()
-        return PageAnnotations(entity.strokes, entity.tapes, entity.texts)
+        return PageAnnotations(entity.strokes, entity.tapes, entity.texts, entity.images)
     }
 
     suspend fun getAllPageAnnotations(documentId: Long): Map<Int, PageAnnotations> =
-        annotationDao.getForDocument(documentId).associate { it.pageIndex to PageAnnotations(it.strokes, it.tapes, it.texts) }
+        annotationDao.getForDocument(documentId).associate { it.pageIndex to PageAnnotations(it.strokes, it.tapes, it.texts, it.images) }
 
     suspend fun savePageAnnotations(documentId: Long, pageIndex: Int, annotations: PageAnnotations) {
         if (annotations.isEmpty) {
@@ -153,7 +153,8 @@ class AppRepository(context: Context, db: AppDatabase) {
                     pageIndex = pageIndex,
                     strokes = annotations.strokes,
                     tapes = annotations.tapes,
-                    texts = annotations.texts
+                    texts = annotations.texts,
+                    images = annotations.images
                 )
             )
         }

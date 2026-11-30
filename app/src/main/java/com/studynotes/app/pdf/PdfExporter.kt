@@ -8,6 +8,8 @@ import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import com.studynotes.app.data.ImageStore
+import com.studynotes.app.data.model.ImageData
 import com.studynotes.app.data.model.PageAnnotations
 import com.studynotes.app.ink.InkRenderer
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +44,10 @@ object PdfExporter {
                         val total = renderer.pageCount
                         val ink = InkRenderer()
                         val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+                        val imageCache = HashMap<String, Bitmap>()
+                        val imageProvider: (ImageData, Int) -> Bitmap? = { img, widthUnits ->
+                            imageCache[img.path] ?: ImageStore.decodeSampled(img.path, widthUnits * 3)?.also { imageCache[img.path] = it }
+                        }
                         for (index in 0 until total) {
                             ensureActive()
                             renderer.openPage(index).use { page ->
@@ -65,8 +71,10 @@ object PdfExporter {
                                 )
                                 bitmap.recycle()
                                 annotations[index]?.let { ann ->
-                                    ink.drawAll(canvas, ann.strokes, ann.tapes, ann.texts, widthPt.toFloat(), heightPt.toFloat())
+                                    ink.drawAll(canvas, ann.strokes, ann.tapes, ann.texts, ann.images, widthPt.toFloat(), heightPt.toFloat(), imageProvider)
                                     ink.clearCache()
+                                    imageCache.values.forEach { it.recycle() }
+                                    imageCache.clear()
                                 }
                                 document.finishPage(outPage)
                             }

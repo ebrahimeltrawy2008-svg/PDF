@@ -8,7 +8,7 @@ enum class ViewMode { GRID, LIST }
 
 enum class EraserMode { STROKE, AREA }
 
-enum class ToolMode { BALLPOINT, FOUNTAIN, HIGHLIGHTER, ERASER, LASER, TAPE, TEXT, HAND }
+enum class ToolMode { BALLPOINT, FOUNTAIN, HIGHLIGHTER, ERASER, LASER, TAPE, TEXT, IMAGE, HAND }
 
 /** Coordinates are normalized to the page: x and y are in 0..1 (fraction of page width/height). */
 data class StrokePoint(
@@ -52,24 +52,40 @@ data class TextData(
     val size: Float
 )
 
+/**
+ * A picture placed on a page. [path] is a private copy inside the app's storage. [x], [y] and [width] are
+ * normalized to the page; [aspect] is image height divided by image width.
+ */
+data class ImageData(
+    val id: String = UUID.randomUUID().toString(),
+    val path: String,
+    val x: Float,
+    val y: Float,
+    val width: Float,
+    val aspect: Float
+)
+
 data class PageAnnotations(
     val strokes: List<StrokeData> = emptyList(),
     val tapes: List<TapeData> = emptyList(),
-    val texts: List<TextData> = emptyList()
+    val texts: List<TextData> = emptyList(),
+    val images: List<ImageData> = emptyList()
 ) {
-    val isEmpty: Boolean get() = strokes.isEmpty() && tapes.isEmpty() && texts.isEmpty()
+    val isEmpty: Boolean get() = strokes.isEmpty() && tapes.isEmpty() && texts.isEmpty() && images.isEmpty()
 }
 
 data class PageSnapshot(
     val strokes: List<StrokeData>,
     val tapes: List<TapeData>,
-    val texts: List<TextData>
+    val texts: List<TextData>,
+    val images: List<ImageData>
 )
 
 data class PageEditState(
     val strokes: List<StrokeData> = emptyList(),
     val tapes: List<TapeData> = emptyList(),
     val texts: List<TextData> = emptyList(),
+    val images: List<ImageData> = emptyList(),
     val undoStack: List<PageSnapshot> = emptyList(),
     val redoStack: List<PageSnapshot> = emptyList(),
     val loaded: Boolean = false

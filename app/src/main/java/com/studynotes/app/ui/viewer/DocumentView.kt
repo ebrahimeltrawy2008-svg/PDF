@@ -3,6 +3,7 @@ package com.studynotes.app.ui.viewer
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
@@ -10,6 +11,7 @@ import android.graphics.PorterDuffColorFilter
 import android.graphics.RectF
 import android.os.SystemClock
 import android.util.AttributeSet
+import android.util.LruCache
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.VelocityTracker
@@ -17,6 +19,8 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.widget.OverScroller
 import com.studynotes.app.data.model.EraserMode
+import com.studynotes.app.data.ImageStore
+import com.studynotes.app.data.model.ImageData
 import com.studynotes.app.data.model.PageEditState
 import com.studynotes.app.data.model.PenType
 import com.studynotes.app.data.model.StrokeData
@@ -35,6 +39,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -63,10 +68,14 @@ class DocumentView @JvmOverloads constructor(
             removedStrokeIds: Set<String>,
             removedTapeIds: Set<String>,
             removedTextIds: Set<String>,
+            removedImageIds: Set<String>,
             addedStrokes: List<StrokeData>
         )
         fun onTextRequested(page: Int, existing: TextData?, x: Float, y: Float)
         fun onTextMoved(page: Int, text: TextData)
+        fun onImagePlacementRequested(page: Int, x: Float, y: Float)
+        fun onImageChanged(page: Int, image: ImageData)
+        fun onSelectionChanged(page: Int, kind: Int, id: String?)
         fun onTapeTapped(tapeId: String)
         fun onTwoFingerTap()
         fun onTemporaryToolChanged(tool: ToolMode?)
@@ -76,7 +85,7 @@ class DocumentView @JvmOverloads constructor(
 
     // ---------- Internal types ----------
 
-    private enum class Mode { NONE, DRAW, SCROLL, GESTURE, BUTTON }
+    private enum class Mode { NONE, DRAW, SCROLL, GESTURE, BUTTON, HANDLE }
     private enum class Kind { STYLUS, FINGER, PALM }
 
     private class DetailTile(
@@ -90,14 +99,22 @@ class DocumentView @JvmOverloads constructor(
 
     private class LaserPoint(val x: Float, val y: Float, val t: Long)
 
-    private class EraseSession(val page: Int, strokes: List<StrokeData>, tapes: List<TapeData>, texts: List<TextData>) {
+    private class EraseSession(
+        val page: Int,
+        strokes: List<StrokeData>,
+        tapes: List<TapeData>,
+        texts: List<TextData>,
+        images: List<ImageData>
+    ) {
         val work = ArrayList(strokes)
         val tapeWork = ArrayList(tapes)
         val textWork = ArrayList(texts)
+        val imageWork = ArrayList(images)
         val originalStrokeIds: Set<String> = strokes.mapTo(HashSet()) { it.id }
         val removedStrokeIds = HashSet<String>()
         val removedTapeIds = HashSet<String>()
         val removedTextIds = HashSet<String>()
+        val removedImageIds = HashSet<String>()
         val created = LinkedHashMap<String, StrokeData>()
         var lastX = Float.NaN
         var lastY = Float.NaN
@@ -115,8 +132,11 @@ class DocumentView @JvmOverloads constructor(
         val addTapes: List<TapeData>,
         val replaceStrokes: List<StrokeData>?,
         val replaceTapes: List<TapeData>?,
-        val replaceTexts: List<TextData>? = null
+        val replaceTexts: List<TextData>? = null,
+        val replaceImages: List<ImageData>? = null
     )
+
+    private class Selected(val page: Int, val kind: Int, val id: String)
 
     // ---------- Metrics ----------
 
@@ -199,6 +219,33 @@ class DocumentView @JvmOverloads constructor(
     private val eyePath = Path()
     private val btnCenter = FloatArray(2)
     private var buttonTapeId: String? = null
+
+    // Selected text box / picture with resize handles
+    private var selected: Selected? = null
+    private var pendingSelectPage = -1
+    private var pendingSelectId: String? = null
+    private var handledSelectNonce = 0
+    private var liveImage: ImageData? = null
+    private var dragOrigImage: ImageData? = null
+    private var handleKind = 0
+    private var handleOrigText: TextData? = null
+    private var handleOrigImage: ImageData? = null
+    private val handleRect = RectF()
+    private val selRect = RectF()
+    private val selCenters = FloatArray(10)
+    private val handleRadius = 7f * density
+    private val handleTouch = 24f * density
+    private val deleteRadius = 12f * density
+    private val selectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val selectionFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val imageCache = object : LruCache<String, Bitmap>(IMAGE_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
+    private val imageLoading = HashSet<String>()
+    private val imageProvider: (ImageData, Int) -> Bitmap? = { img, widthUnits -> imageFor(img, (widthUnits * zoom).toInt()) }
 
     // ---------- Gesture state ----------
 
@@ -288,6 +335,9 @@ class DocumentView @JvmOverloads constructor(
     fun setToolState(state: ToolState) {
         if (state == toolState) return
         toolState = state
+        if (state.mode != ToolMode.TEXT && state.mode != ToolMode.IMAGE && selected != null) {
+            post { clearSelection() }
+        }
         invalidate()
     }
 
@@ -304,7 +354,17 @@ class DocumentView @JvmOverloads constructor(
             pending = null
             removeCallbacks(clearPending)
         }
+        resolvePendingSelection()
         invalidate()
+    }
+
+    /** Selects a freshly added text box or picture as soon as it shows up in the page data. */
+    fun setSelectRequest(page: Int, id: String?, nonce: Int) {
+        if (nonce == handledSelectNonce) return
+        handledSelectNonce = nonce
+        pendingSelectPage = page
+        pendingSelectId = id
+        resolvePendingSelection()
     }
 
     fun setSource(newSource: PdfPageSource?, initialPage: Int) {
@@ -422,6 +482,7 @@ class DocumentView @JvmOverloads constructor(
         if (newPageW != pageW) {
             ink.clearCache()
             details.clear()
+            cancelJobs()
         }
         pageW = newPageW
         pageHeights = FloatArray(pageCount) { i ->
@@ -435,7 +496,8 @@ class DocumentView @JvmOverloads constructor(
             y += pageHeights[i] + pageGap
         }
         docH = y - pageGap + pagePad
-        baseWidthPx = (pageW * 1.25f).toInt().coerceIn(200, 2000)
+        // Bucketed so a changing page width does not render a new set of bitmaps for every pixel of change.
+        baseWidthPx = (((pageW * 1.25f) / 128f).roundToInt() * 128).coerceIn(256, 2048)
         if (pendingInitialPage >= 0) {
             val p = pendingInitialPage.coerceIn(0, pageCount - 1)
             pendingInitialPage = -1
@@ -458,7 +520,7 @@ class DocumentView @JvmOverloads constructor(
     private fun docY(sy: Float) = (sy - ty) / zoom
 
     private fun pageIndexAtDocY(y: Float): Int {
-        if (pageCount == 0) return -1
+        if (pageCount == 0 || pageTops.size < pageCount || pageHeights.size < pageCount) return -1
         var lo = 0
         var hi = pageCount - 1
         while (lo < hi) {
@@ -487,6 +549,7 @@ class DocumentView @JvmOverloads constructor(
         canvas.clipRect(viewL, viewT, viewR, viewB)
         for (i in first..last) drawPage(canvas, src, i)
         drawTapeButtons(canvas, first, last)
+        drawSelection(canvas, first, last)
         canvas.restore()
         manageBaseJobs(src, first, last)
         reportVisiblePage()
@@ -519,11 +582,13 @@ class DocumentView @JvmOverloads constructor(
         val strokes = effectiveStrokes(i, state)
         val tapes = effectiveTapes(i, state)
         val texts = textsForDraw(i, state)
+        val images = imagesForDraw(i, state)
 
         canvas.save()
         canvas.clipRect(dst)
         canvas.translate(sx, sy)
         canvas.scale(zoom, zoom)
+        ink.drawImages(canvas, images, pageW, ph, imageProvider)
         ink.drawHighlighters(canvas, strokes, pageW, ph)
         ink.drawTapes(canvas, tapes, pageW, ph, alphaOf)
         ink.drawPens(canvas, strokes, pageW, ph)
@@ -563,10 +628,28 @@ class DocumentView @JvmOverloads constructor(
         return state?.texts ?: emptyList()
     }
 
+    private fun effectiveImages(i: Int, state: PageEditState?): List<ImageData> {
+        val session = eraseSession
+        if (session != null && session.page == i) return session.imageWork
+        val p = pending
+        if (p != null && p.page == i) return p.replaceImages ?: (state?.images ?: emptyList())
+        return state?.images ?: emptyList()
+    }
+
+    private fun imagesForDraw(i: Int, state: PageEditState?): List<ImageData> {
+        val base = effectiveImages(i, state)
+        val live = liveImage ?: return base
+        val page = if (mode == Mode.HANDLE) selected?.page ?: -1 else drawPage
+        if (page != i) return base
+        return base.map { if (it.id == live.id) live else it }
+    }
+
     private fun textsForDraw(i: Int, state: PageEditState?): List<TextData> {
         val base = effectiveTexts(i, state)
         val live = liveText
-        if (live == null || mode != Mode.DRAW || drawPage != i) return base
+        if (live == null) return base
+        val page = if (mode == Mode.HANDLE) selected?.page ?: -1 else drawPage
+        if (page != i) return base
         return base.map { if (it.id == live.id) live else it }
     }
 
@@ -882,6 +965,11 @@ class DocumentView @JvmOverloads constructor(
             rejected.add(id)
             return
         }
+        val handle = selectionHandleAt(event.getX(0), event.getY(0))
+        if (handle != 0) {
+            beginHandle(handle, event)
+            return
+        }
         val buttonId = tapeButtonAt(event.getX(0), event.getY(0))
         if (buttonId != null) {
             mode = Mode.BUTTON
@@ -924,6 +1012,7 @@ class DocumentView @JvmOverloads constructor(
             Mode.SCROLL -> if (kind == Kind.FINGER && fingerIndices(event).size >= 2) startGesture(event) else rejected.add(id)
             Mode.GESTURE -> if (kind == Kind.FINGER) computeGesture(event, -1).also { if (it) setGestureBaseline() } else rejected.add(id)
             Mode.BUTTON -> rejected.add(id)
+            Mode.HANDLE -> rejected.add(id)
         }
     }
 
@@ -964,6 +1053,7 @@ class DocumentView @JvmOverloads constructor(
                 val idx = event.findPointerIndex(activePointerId)
                 if (idx >= 0 && hypot(event.getX(idx) - downX, event.getY(idx) - downY) > touchSlop) moved = true
             }
+            Mode.HANDLE -> onHandleMove(event)
             Mode.NONE -> Unit
         }
     }
@@ -994,6 +1084,7 @@ class DocumentView @JvmOverloads constructor(
                 if (remaining.isNotEmpty()) switchToScroll(event, remaining[0]) else mode = Mode.NONE
             }
             Mode.BUTTON -> if (id == activePointerId) mode = Mode.NONE
+            Mode.HANDLE -> if (id == activePointerId) finishHandle(false)
             Mode.NONE -> Unit
         }
     }
@@ -1001,6 +1092,7 @@ class DocumentView @JvmOverloads constructor(
     private fun onUp(event: MotionEvent, cancelled: Boolean) {
         when (mode) {
             Mode.DRAW -> finishDrawing(!cancelled)
+            Mode.HANDLE -> finishHandle(!cancelled)
             Mode.BUTTON -> {
                 val id = buttonTapeId
                 if (!cancelled && !moved && id != null) listener?.onTapeTapped(id)
@@ -1198,7 +1290,7 @@ class DocumentView @JvmOverloads constructor(
                 addPenPoint(x, y, event.getPressure(idx), event.eventTime)
             }
             ToolMode.ERASER -> {
-                eraseSession = EraseSession(page, state.strokes, state.tapes, state.texts)
+                eraseSession = EraseSession(page, state.strokes, state.tapes, state.texts, state.images)
                 cursorVisible = true
                 cursorX = x
                 cursorY = y
@@ -1210,7 +1302,7 @@ class DocumentView @JvmOverloads constructor(
                 tapeStartY = n.second
                 liveTape = null
             }
-            ToolMode.TEXT -> {
+            ToolMode.TEXT, ToolMode.IMAGE -> {
                 val n = toNormalized(x, y, page)
                 textDownX = x
                 textDownY = y
@@ -1218,7 +1310,14 @@ class DocumentView @JvmOverloads constructor(
                 textNormX = n.first
                 textNormY = n.second
                 liveText = null
-                textDragOrig = effectiveTexts(page, state).lastOrNull { hitText(it, n.first, n.second, page) }
+                liveImage = null
+                textDragOrig = null
+                dragOrigImage = null
+                if (tool == ToolMode.TEXT) {
+                    textDragOrig = effectiveTexts(page, state).lastOrNull { hitText(it, n.first, n.second, page) }
+                } else {
+                    dragOrigImage = effectiveImages(page, state).lastOrNull { hitImage(it, n.first, n.second, page) }
+                }
             }
             ToolMode.LASER, ToolMode.HAND -> Unit
         }
@@ -1240,7 +1339,7 @@ class DocumentView @JvmOverloads constructor(
                 eraseTo(x, y)
             }
             ToolMode.TAPE -> updateLiveTape(x, y)
-            ToolMode.TEXT -> updateTextDrag(x, y)
+            ToolMode.TEXT, ToolMode.IMAGE -> updateElementDrag(x, y)
             else -> addPenPoint(x, y, pressure, time)
         }
     }
@@ -1362,6 +1461,15 @@ class DocumentView @JvmOverloads constructor(
                 session.removedTextIds.add(text.id)
             }
         }
+        val imageIterator = session.imageWork.listIterator()
+        while (imageIterator.hasNext()) {
+            val image = imageIterator.next()
+            ink.imageBounds(image, pageW, ph, textRect)
+            if (px >= textRect.left && px <= textRect.right && py >= textRect.top && py <= textRect.bottom) {
+                imageIterator.remove()
+                session.removedImageIds.add(image.id)
+            }
+        }
     }
 
     private fun finishDrawing(commit: Boolean) {
@@ -1380,12 +1488,12 @@ class DocumentView @JvmOverloads constructor(
                 val session = eraseSession
                 if (commit && session != null &&
                     (session.removedStrokeIds.isNotEmpty() || session.removedTapeIds.isNotEmpty() ||
-                        session.removedTextIds.isNotEmpty() || session.created.isNotEmpty())
+                        session.removedTextIds.isNotEmpty() || session.removedImageIds.isNotEmpty() || session.created.isNotEmpty())
                 ) {
                     setPending(
                         Pending(
                             session.page, pages[session.page], emptyList(), emptyList(),
-                            ArrayList(session.work), ArrayList(session.tapeWork), ArrayList(session.textWork)
+                            ArrayList(session.work), ArrayList(session.tapeWork), ArrayList(session.textWork), ArrayList(session.imageWork)
                         )
                     )
                     listener?.onErased(
@@ -1393,6 +1501,7 @@ class DocumentView @JvmOverloads constructor(
                         HashSet(session.removedStrokeIds),
                         HashSet(session.removedTapeIds),
                         HashSet(session.removedTextIds),
+                        HashSet(session.removedImageIds),
                         session.created.values.toList()
                     )
                 }
@@ -1409,21 +1518,33 @@ class DocumentView @JvmOverloads constructor(
                 }
                 liveTape = null
             }
-            ToolMode.TEXT -> {
-                val original = textDragOrig
-                val moving = liveText
+            ToolMode.TEXT, ToolMode.IMAGE -> {
+                val originalText = textDragOrig
+                val originalImage = dragOrigImage
+                val movedText = liveText
+                val movedImage = liveImage
                 if (commit && page >= 0) {
-                    if (original != null && textMoved && moving != null) {
-                        val state = pages[page]
-                        val list = (state?.texts ?: emptyList()).map { if (it.id == moving.id) moving else it }
-                        setPending(Pending(page, state, emptyList(), emptyList(), null, null, list))
-                        listener?.onTextMoved(page, moving)
-                    } else if (!textMoved) {
-                        listener?.onTextRequested(page, original, textNormX, textNormY)
+                    val state = pages[page]
+                    when {
+                        originalText != null && textMoved && movedText != null -> {
+                            val list = (state?.texts ?: emptyList()).map { if (it.id == movedText.id) movedText else it }
+                            setPending(Pending(page, state, emptyList(), emptyList(), null, null, list))
+                            listener?.onTextMoved(page, movedText)
+                            select(page, SelectionKind.TEXT, originalText.id)
+                        }
+                        originalImage != null && textMoved && movedImage != null -> {
+                            val list = (state?.images ?: emptyList()).map { if (it.id == movedImage.id) movedImage else it }
+                            setPending(Pending(page, state, emptyList(), emptyList(), null, null, null, list))
+                            listener?.onImageChanged(page, movedImage)
+                            select(page, SelectionKind.IMAGE, originalImage.id)
+                        }
+                        !textMoved -> handleElementTap(page, originalText, originalImage)
                     }
                 }
                 liveText = null
+                liveImage = null
                 textDragOrig = null
+                dragOrigImage = null
                 textMoved = false
             }
             ToolMode.LASER, ToolMode.HAND -> Unit
@@ -1460,7 +1581,7 @@ class DocumentView @JvmOverloads constructor(
         liveTape = null
         activeTool = ToolMode.ERASER
         temporaryEraser = true
-        eraseSession = EraseSession(page, state.strokes, state.tapes, state.texts)
+        eraseSession = EraseSession(page, state.strokes, state.tapes, state.texts, state.images)
         cursorVisible = true
         cursorX = lastDrawX
         cursorY = lastDrawY
@@ -1468,6 +1589,291 @@ class DocumentView @JvmOverloads constructor(
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         listener?.onTemporaryToolChanged(ToolMode.ERASER)
         invalidate()
+    }
+
+    // =====================================================================================
+    // Images and selection
+    // =====================================================================================
+
+    private fun imageFor(img: ImageData, targetWidth: Int): Bitmap? {
+        val bucket = (((max(1, targetWidth) + 127) / 128) * 128).coerceIn(128, 2048)
+        val key = img.path + "@" + bucket
+        imageCache.get(key)?.let { return it }
+        if (imageLoading.add(key)) {
+            scope.launch {
+                val bitmap = withContext(Dispatchers.IO) { ImageStore.decodeSampled(img.path, bucket) }
+                imageLoading.remove(key)
+                if (bitmap != null) {
+                    imageCache.put(key, bitmap)
+                    imageCache.put(img.path + "@any", bitmap)
+                    invalidate()
+                }
+            }
+        }
+        return imageCache.get(img.path + "@any")
+    }
+
+    private fun hitImage(img: ImageData, nx: Float, ny: Float, page: Int): Boolean {
+        val ph = pageHeights[page]
+        ink.imageBounds(img, pageW, ph, textRect)
+        val pad = 8f * density / zoom
+        val px = nx * pageW
+        val py = ny * ph
+        return px >= textRect.left - pad && px <= textRect.right + pad &&
+            py >= textRect.top - pad && py <= textRect.bottom + pad
+    }
+
+    private fun select(page: Int, kind: Int, id: String) {
+        selected = Selected(page, kind, id)
+        listener?.onSelectionChanged(page, kind, id)
+        invalidate()
+    }
+
+    private fun clearSelection() {
+        if (selected == null) return
+        selected = null
+        listener?.onSelectionChanged(-1, SelectionKind.NONE, null)
+        invalidate()
+    }
+
+    private fun resolvePendingSelection() {
+        val id = pendingSelectId ?: return
+        val page = pendingSelectPage
+        val state = pages[page] ?: return
+        val kind = when {
+            state.texts.any { it.id == id } -> SelectionKind.TEXT
+            state.images.any { it.id == id } -> SelectionKind.IMAGE
+            else -> return
+        }
+        pendingSelectId = null
+        post { select(page, kind, id) }
+    }
+
+    /** Tap with the text/image tool: select, edit, deselect, or ask for something new to be placed. */
+    private fun handleElementTap(page: Int, text: TextData?, image: ImageData?) {
+        val current = selected
+        when {
+            text != null -> {
+                if (current != null && current.kind == SelectionKind.TEXT && current.id == text.id) {
+                    listener?.onTextRequested(page, text, 0f, 0f)
+                } else {
+                    select(page, SelectionKind.TEXT, text.id)
+                }
+            }
+            image != null -> select(page, SelectionKind.IMAGE, image.id)
+            current != null -> clearSelection()
+            activeTool == ToolMode.TEXT -> listener?.onTextRequested(page, null, textNormX, textNormY)
+            activeTool == ToolMode.IMAGE -> listener?.onImagePlacementRequested(page, textNormX, textNormY)
+        }
+    }
+
+    private fun selectionRect(sel: Selected, out: RectF): Boolean {
+        val ph = pageHeights.getOrNull(sel.page) ?: return false
+        val state = pages[sel.page]
+        when (sel.kind) {
+            SelectionKind.TEXT -> {
+                val t = textsForDraw(sel.page, state).firstOrNull { it.id == sel.id } ?: return false
+                ink.textBounds(t, pageW, ph, out)
+                return true
+            }
+            SelectionKind.IMAGE -> {
+                val img = imagesForDraw(sel.page, state).firstOrNull { it.id == sel.id } ?: return false
+                ink.imageBounds(img, pageW, ph, out)
+                return true
+            }
+        }
+        return false
+    }
+
+    /** Fills [selCenters] with TL, TR, BL, BR handle centers and the delete button, in screen pixels. */
+    private fun computeSelectionCenters(sel: Selected): Boolean {
+        if (sel.page < 0 || sel.page >= pageTops.size || !selectionRect(sel, selRect)) return false
+        val sx = pagePad * zoom + tx
+        val sy = pageTops[sel.page] * zoom + ty
+        val l = sx + selRect.left * zoom
+        val t = sy + selRect.top * zoom
+        val r = sx + selRect.right * zoom
+        val b = sy + selRect.bottom * zoom
+        selCenters[0] = l
+        selCenters[1] = t
+        selCenters[2] = r
+        selCenters[3] = t
+        selCenters[4] = l
+        selCenters[5] = b
+        selCenters[6] = r
+        selCenters[7] = b
+        var dy = t - 26f * density
+        if (dy < viewT + deleteRadius) dy = b + 26f * density
+        selCenters[8] = (l + r) / 2f
+        selCenters[9] = dy
+        return true
+    }
+
+    private fun selectionHandleAt(x: Float, y: Float): Int {
+        val sel = selected ?: return 0
+        if (toolState.mode != ToolMode.TEXT && toolState.mode != ToolMode.IMAGE) return 0
+        if (pageW <= 0f || !computeSelectionCenters(sel)) return 0
+        var best = 0
+        var bestDistance = handleTouch
+        for (k in 0 until 5) {
+            val d = hypot(x - selCenters[k * 2], y - selCenters[k * 2 + 1])
+            if (d <= bestDistance) {
+                bestDistance = d
+                best = k + 1
+            }
+        }
+        return best
+    }
+
+    private fun drawSelection(canvas: Canvas, first: Int, last: Int) {
+        val sel = selected ?: return
+        if (sel.page < first || sel.page > last) return
+        if (toolState.mode != ToolMode.TEXT && toolState.mode != ToolMode.IMAGE) return
+        if (!computeSelectionCenters(sel)) return
+        val left = selCenters[0]
+        val top = selCenters[1]
+        val right = selCenters[2]
+        val bottom = selCenters[7]
+        val blue = 0xFF2979FF.toInt()
+
+        selectionPaint.color = blue
+        selectionPaint.strokeWidth = 1.6f * density
+        selectionPaint.pathEffect = DashPathEffect(floatArrayOf(8f * density, 5f * density), 0f)
+        canvas.drawRect(left, top, right, bottom, selectionPaint)
+        selectionPaint.pathEffect = null
+
+        selectionPaint.strokeWidth = 2f * density
+        for (k in 0 until 4) {
+            val cx = selCenters[k * 2]
+            val cy = selCenters[k * 2 + 1]
+            selectionFill.color = 0xFFFFFFFF.toInt()
+            canvas.drawCircle(cx, cy, handleRadius, selectionFill)
+            canvas.drawCircle(cx, cy, handleRadius, selectionPaint)
+        }
+
+        val dx = selCenters[8]
+        val dy = selCenters[9]
+        selectionFill.color = 0xFFE53935.toInt()
+        canvas.drawCircle(dx, dy, deleteRadius, selectionFill)
+        selectionPaint.color = 0xFFFFFFFF.toInt()
+        val c = deleteRadius * 0.38f
+        canvas.drawLine(dx - c, dy - c, dx + c, dy + c, selectionPaint)
+        canvas.drawLine(dx - c, dy + c, dx + c, dy - c, selectionPaint)
+        selectionPaint.color = blue
+    }
+
+    private fun beginHandle(kind: Int, event: MotionEvent) {
+        val sel = selected ?: return
+        mode = Mode.HANDLE
+        handleKind = kind
+        activePointerId = event.getPointerId(0)
+        downX = event.getX(0)
+        downY = event.getY(0)
+        moved = false
+        liveText = null
+        liveImage = null
+        handleOrigText = null
+        handleOrigImage = null
+        selectionRect(sel, handleRect)
+        val state = pages[sel.page]
+        when (sel.kind) {
+            SelectionKind.TEXT -> handleOrigText = textsForDraw(sel.page, state).firstOrNull { it.id == sel.id }
+            SelectionKind.IMAGE -> handleOrigImage = imagesForDraw(sel.page, state).firstOrNull { it.id == sel.id }
+        }
+        invalidate()
+    }
+
+    private fun onHandleMove(event: MotionEvent) {
+        val sel = selected ?: return
+        val idx = event.findPointerIndex(activePointerId)
+        if (idx < 0) return
+        val x = event.getX(idx)
+        val y = event.getY(idx)
+        if (!moved && hypot(x - downX, y - downY) > touchSlop) moved = true
+        if (!moved || handleKind == HANDLE_DELETE) return
+        if (sel.page < 0 || sel.page >= pageTops.size) return
+        val px = docX(x) - pagePad
+        applyHandleResize(sel, px)
+        invalidate()
+    }
+
+    /** Corner drag = uniform scale around the opposite corner (text also scales its font size). */
+    private fun applyHandleResize(sel: Selected, px: Float) {
+        val r = handleRect
+        val width0 = max(1f, r.width())
+        val ph = pageHeights[sel.page]
+        val anchorOnRight = handleKind == 1 || handleKind == 3
+        val anchorOnBottom = handleKind == 1 || handleKind == 2
+        val anchorX = if (anchorOnRight) r.right else r.left
+        val anchorY = if (anchorOnBottom) r.bottom else r.top
+        val rawScale = abs(px - anchorX) / width0
+
+        val text0 = handleOrigText
+        val image0 = handleOrigImage
+        if (sel.kind == SelectionKind.TEXT && text0 != null) {
+            var scale = rawScale.coerceIn(0.1f, 8f)
+            scale = scale.coerceIn(0.05f / text0.width, 1f / text0.width)
+            scale = scale.coerceIn(6f / text0.size, 300f / text0.size)
+            val newW = r.width() * scale
+            val newH = r.height() * scale
+            val left = if (anchorOnRight) anchorX - newW else anchorX
+            val top = if (anchorOnBottom) anchorY - newH else anchorY
+            liveText = text0.copy(
+                x = left / pageW,
+                y = top / ph,
+                width = newW / pageW,
+                size = text0.size * scale
+            )
+        } else if (sel.kind == SelectionKind.IMAGE && image0 != null) {
+            var scale = rawScale.coerceIn(0.05f, 10f)
+            scale = scale.coerceIn(0.04f / image0.width, 2f / image0.width)
+            val newW = r.width() * scale
+            val newH = newW * image0.aspect
+            val left = if (anchorOnRight) anchorX - newW else anchorX
+            val top = if (anchorOnBottom) anchorY - newH else anchorY
+            liveImage = image0.copy(x = left / pageW, y = top / ph, width = newW / pageW)
+        }
+    }
+
+    private fun finishHandle(commit: Boolean) {
+        val sel = selected
+        if (commit && sel != null) {
+            val state = pages[sel.page]
+            if (handleKind == HANDLE_DELETE) {
+                if (!moved) deleteSelected(sel)
+            } else {
+                val text = liveText
+                val image = liveImage
+                if (sel.kind == SelectionKind.TEXT && text != null) {
+                    val list = (state?.texts ?: emptyList()).map { if (it.id == text.id) text else it }
+                    setPending(Pending(sel.page, state, emptyList(), emptyList(), null, null, list))
+                    listener?.onTextMoved(sel.page, text)
+                } else if (sel.kind == SelectionKind.IMAGE && image != null) {
+                    val list = (state?.images ?: emptyList()).map { if (it.id == image.id) image else it }
+                    setPending(Pending(sel.page, state, emptyList(), emptyList(), null, null, null, list))
+                    listener?.onImageChanged(sel.page, image)
+                }
+            }
+        }
+        liveText = null
+        liveImage = null
+        handleOrigText = null
+        handleOrigImage = null
+        handleKind = 0
+        mode = Mode.NONE
+        activePointerId = -1
+        invalidate()
+    }
+
+    private fun deleteSelected(sel: Selected) {
+        val state = pages[sel.page]
+        val textIds: Set<String> = if (sel.kind == SelectionKind.TEXT) setOf(sel.id) else emptySet()
+        val imageIds: Set<String> = if (sel.kind == SelectionKind.IMAGE) setOf(sel.id) else emptySet()
+        val texts = (state?.texts ?: emptyList()).filterNot { it.id in textIds }
+        val images = (state?.images ?: emptyList()).filterNot { it.id in imageIds }
+        setPending(Pending(sel.page, state, emptyList(), emptyList(), null, null, texts, images))
+        listener?.onErased(sel.page, emptySet(), emptySet(), textIds, imageIds, emptyList())
+        clearSelection()
     }
 
     private fun hitText(t: TextData, nx: Float, ny: Float, page: Int): Boolean {
@@ -1480,17 +1886,26 @@ class DocumentView @JvmOverloads constructor(
             py >= textRect.top - pad && py <= textRect.bottom + pad
     }
 
-    private fun updateTextDrag(x: Float, y: Float) {
-        val original = textDragOrig ?: return
+    private fun updateElementDrag(x: Float, y: Float) {
         val page = drawPage
         if (page < 0) return
         if (!textMoved && hypot(x - textDownX, y - textDownY) > touchSlop) textMoved = true
-        if (textMoved) {
-            val dx = (x - textDownX) / zoom / pageW
-            val dy = (y - textDownY) / zoom / pageHeights[page]
-            liveText = original.copy(
-                x = (original.x + dx).coerceIn(0f, max(0f, 1f - original.width)),
-                y = (original.y + dy).coerceIn(0f, 1f)
+        if (!textMoved) return
+        val dx = (x - textDownX) / zoom / pageW
+        val dy = (y - textDownY) / zoom / pageHeights[page]
+        val text0 = textDragOrig
+        if (text0 != null) {
+            liveText = text0.copy(
+                x = (text0.x + dx).coerceIn(0f, max(0f, 1f - text0.width)),
+                y = (text0.y + dy).coerceIn(0f, 1f)
+            )
+            return
+        }
+        val image0 = dragOrigImage
+        if (image0 != null) {
+            liveImage = image0.copy(
+                x = (image0.x + dx).coerceIn(-image0.width * 0.5f, 1f - image0.width * 0.5f),
+                y = (image0.y + dy).coerceIn(-0.2f, 1f)
             )
         }
     }
@@ -1583,9 +1998,18 @@ class DocumentView @JvmOverloads constructor(
         const val MIN_POINT_DIST = 0.5f
         const val MIN_TAPE_PX = 5f
         const val LONG_PRESS_MS = 500L
+        const val IMAGE_CACHE_BYTES = 32 * 1024 * 1024
+        const val HANDLE_DELETE = 5
         const val LASER_MAX_POINTS = 400
         const val LASER_BUCKETS = 14
         const val TWO_FINGER_TAP_MS = 260L
         const val STYLUS_SESSION_MS = 60_000L
     }
+}
+
+/** What the user currently has selected on a page. */
+object SelectionKind {
+    const val NONE = 0
+    const val TEXT = 1
+    const val IMAGE = 2
 }

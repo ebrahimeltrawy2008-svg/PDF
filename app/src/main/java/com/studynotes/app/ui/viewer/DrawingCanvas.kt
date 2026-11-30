@@ -6,6 +6,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import com.studynotes.app.data.model.ImageData
 import com.studynotes.app.data.model.PageEditState
 import com.studynotes.app.data.model.StrokeData
 import com.studynotes.app.data.model.TapeData
@@ -27,10 +28,16 @@ fun DrawingCanvas(
     onPageNeedsData: (Int) -> Unit,
     onStrokeCommitted: (Int, StrokeData) -> Unit,
     onTapeCommitted: (Int, TapeData) -> Unit,
-    onErased: (Int, Set<String>, Set<String>, Set<String>, List<StrokeData>) -> Unit,
+    onErased: (Int, Set<String>, Set<String>, Set<String>, Set<String>, List<StrokeData>) -> Unit,
     onTapeTapped: (String) -> Unit,
     onTextRequested: (Int, TextData?, Float, Float) -> Unit,
     onTextMoved: (Int, TextData) -> Unit,
+    onImagePlacementRequested: (Int, Float, Float) -> Unit,
+    onImageChanged: (Int, ImageData) -> Unit,
+    onSelectionChanged: (Int, Int, String?) -> Unit,
+    selectPage: Int,
+    selectId: String?,
+    selectNonce: Int,
     jumpPage: Int,
     jumpNonce: Int,
     onTwoFingerTap: () -> Unit,
@@ -49,6 +56,9 @@ fun DrawingCanvas(
     val tapTapeCallback by rememberUpdatedState(onTapeTapped)
     val textRequestCallback by rememberUpdatedState(onTextRequested)
     val textMovedCallback by rememberUpdatedState(onTextMoved)
+    val imagePlacementCallback by rememberUpdatedState(onImagePlacementRequested)
+    val imageChangedCallback by rememberUpdatedState(onImageChanged)
+    val selectionCallback by rememberUpdatedState(onSelectionChanged)
     val twoFingerCallback by rememberUpdatedState(onTwoFingerTap)
     val temporaryToolCallback by rememberUpdatedState(onTemporaryToolChanged)
 
@@ -63,13 +73,17 @@ fun DrawingCanvas(
                 removedStrokeIds: Set<String>,
                 removedTapeIds: Set<String>,
                 removedTextIds: Set<String>,
+                removedImageIds: Set<String>,
                 addedStrokes: List<StrokeData>
-            ) = eraseCallback(page, removedStrokeIds, removedTapeIds, removedTextIds, addedStrokes)
+            ) = eraseCallback(page, removedStrokeIds, removedTapeIds, removedTextIds, removedImageIds, addedStrokes)
 
             override fun onTextRequested(page: Int, existing: TextData?, x: Float, y: Float) =
                 textRequestCallback(page, existing, x, y)
 
             override fun onTextMoved(page: Int, text: TextData) = textMovedCallback(page, text)
+            override fun onImagePlacementRequested(page: Int, x: Float, y: Float) = imagePlacementCallback(page, x, y)
+            override fun onImageChanged(page: Int, image: ImageData) = imageChangedCallback(page, image)
+            override fun onSelectionChanged(page: Int, kind: Int, id: String?) = selectionCallback(page, kind, id)
             override fun onTapeTapped(tapeId: String) = tapTapeCallback(tapeId)
             override fun onTwoFingerTap() = twoFingerCallback()
             override fun onTemporaryToolChanged(tool: ToolMode?) = temporaryToolCallback(tool)
@@ -85,6 +99,7 @@ fun DrawingCanvas(
             view.setToolState(toolState)
             view.setRevealedTapes(revealedTapeIds)
             view.setPages(pages)
+            view.setSelectRequest(selectPage, selectId, selectNonce)
             view.setContentInsets(insetLeft, insetTop, insetRight, insetBottom)
             view.setSource(source, initialPage)
             view.setJumpRequest(jumpPage, jumpNonce)

@@ -8,6 +8,7 @@ import android.os.Build
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -53,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,6 +88,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.studynotes.app.R
 import com.studynotes.app.StudyNotesApp
+import com.studynotes.app.data.ImageStore
+import com.studynotes.app.data.model.ImageData
 import com.studynotes.app.data.model.TextData
 import com.studynotes.app.data.model.ToolMode
 import com.studynotes.app.data.model.ToolbarEdge
@@ -93,6 +97,7 @@ import com.studynotes.app.pdf.PdfPageSource
 import com.studynotes.app.ui.components.GlassSurface
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 private data class TextEditorState(
@@ -135,6 +140,13 @@ fun PdfViewerScreen(
     var jumpNonce by remember { mutableIntStateOf(0) }
     var textEditor by remember { mutableStateOf<TextEditorState?>(null) }
     var temporaryTool by remember { mutableStateOf<ToolMode?>(null) }
+    var selectPage by remember { mutableIntStateOf(-1) }
+    var selectId by remember { mutableStateOf<String?>(null) }
+    var selectNonce by remember { mutableIntStateOf(0) }
+    var selectedText by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    var pendingImagePage by remember { mutableIntStateOf(0) }
+    var pendingImageX by remember { mutableFloatStateOf(0.5f) }
+    var pendingImageY by remember { mutableFloatStateOf(0.5f) }
 
     // ---- Toolbar docking: drag state and the space reserved for it ----
     val density = LocalDensity.current
@@ -154,8 +166,9 @@ fun PdfViewerScreen(
     val insetRightTarget = if (boundsValid && edge == ToolbarEdge.RIGHT) containerSize.width - bounds!!.left.roundToInt() + gapPx else 0
     val insetTop by animateIntAsState(insetTopTarget.coerceAtLeast(0), label = "insetTop")
     val insetBottom by animateIntAsState(insetBottomTarget.coerceAtLeast(0), label = "insetBottom")
-    val insetLeft by animateIntAsState(insetLeftTarget.coerceAtLeast(0), label = "insetLeft")
-    val insetRight by animateIntAsState(insetRightTarget.coerceAtLeast(0), label = "insetRight")
+    // Left/right insets change the page width, so they are applied at once instead of animating every frame.
+    val insetLeft = insetLeftTarget.coerceAtLeast(0)
+    val insetRight = insetRightTarget.coerceAtLeast(0)
 
     // Full screen while reading: hide status/navigation bars (swipe from an edge to peek) and keep the screen on.
     val hostView = LocalView.current
@@ -214,6 +227,37 @@ fun PdfViewerScreen(
         ActivityResultContracts.CreateDocument("application/pdf")
     ) { uri -> if (uri != null) viewModel.exportTo(context, uri) }
 
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            val page = pendingImagePage
+            val tapX = pendingImageX
+            val tapY = pendingImageY
+            scope.launch {
+                val imported = ImageStore.import(context, uri)
+                if (imported == null) {
+                    snackbarHostState.showSnackbar(context.getString(R.string.image_import_failed))
+                } else {
+                    val size = source?.pageSize(page)
+                    val pageRatio = if (size != null && size.height > 0f) size.width / size.height else 0.7f
+                    var width = 0.4f
+                    if (width * imported.aspect * pageRatio > 0.9f) width = 0.9f / (imported.aspect * pageRatio)
+                    val height = width * imported.aspect * pageRatio
+                    val image = ImageData(
+                        path = imported.path,
+                        x = (tapX - width / 2f).coerceIn(0f, max(0f, 1f - width)),
+                        y = (tapY - height / 2f).coerceIn(0f, max(0f, 1f - height)),
+                        width = width,
+                        aspect = imported.aspect
+                    )
+                    viewModel.addImage(page, image)
+                    selectPage = page
+                    selectId = image.id
+                    selectNonce++
+                }
+            }
+        }
+    }
+
     LaunchedEffect(exportState) {
         val message = when (exportState) {
             ExportState.Done -> context.getString(R.string.export_done)
@@ -268,9 +312,9 @@ fun PdfViewerScreen(
                     activePage = page
                     viewModel.addTape(page, tape)
                 },
-                onErased = { page, removedStrokes, removedTapes, removedTexts, added ->
+                onErased = { page, removedStrokes, removedTapes, removedTexts, removedImages, added ->
                     activePage = page
-                    viewModel.eraseElements(page, removedStrokes, removedTapes, removedTexts, added)
+                    viewModel.eraseElements(page, removedStrokes, removedTapes, removedTexts, removedImages, added)
                 },
                 onTapeTapped = viewModel::toggleTapeReveal,
                 onTextRequested = { page, existing, x, y ->
@@ -281,6 +325,23 @@ fun PdfViewerScreen(
                     activePage = page
                     viewModel.updateText(page, text)
                 },
+                onImagePlacementRequested = { page, x, y ->
+                    activePage = page
+                    pendingImagePage = page
+                    pendingImageX = x
+                    pendingImageY = y
+                    imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                onImageChanged = { page, image ->
+                    activePage = page
+                    viewModel.updateImage(page, image)
+                },
+                onSelectionChanged = { page, kind, id ->
+                    selectedText = if (kind == SelectionKind.TEXT && id != null) page to id else null
+                },
+                selectPage = selectPage,
+                selectId = selectId,
+                selectNonce = selectNonce,
                 jumpPage = jumpPage,
                 jumpNonce = jumpNonce,
                 onTwoFingerTap = { viewModel.undo(activePage) },
@@ -373,7 +434,22 @@ fun PdfViewerScreen(
                         onUndo = { viewModel.undo(activePage) },
                         onRedo = { viewModel.redo(activePage) },
                         onToolSelected = { mode -> viewModel.setToolMode(mode) },
-                        onToolUpdate = { transform -> viewModel.updateTool(transform) },
+                        onToolUpdate = { transform ->
+                            val before = toolState
+                            val after = transform(before)
+                            viewModel.updateTool(transform)
+                            val selection = selectedText
+                            if (selection != null &&
+                                (after.textColorArgb != before.textColorArgb || after.textSize != before.textSize)
+                            ) {
+                                pages[selection.first]?.texts?.firstOrNull { it.id == selection.second }?.let { text ->
+                                    viewModel.updateText(
+                                        selection.first,
+                                        text.copy(colorArgb = after.textColorArgb, size = after.textSize)
+                                    )
+                                }
+                            }
+                        },
                         onToggleStudy = { viewModel.setStudyMode(!toolState.studyMode) },
                         onHideAllTapes = viewModel::hideAllTapes,
                         onExport = {
@@ -470,6 +546,9 @@ fun PdfViewerScreen(
                         size = size
                     )
                     viewModel.addText(editor.page, box)
+                    selectPage = editor.page
+                    selectId = box.id
+                    selectNonce++
                 } else {
                     viewModel.updateText(editor.page, existing.copy(text = text, colorArgb = color, size = size))
                 }

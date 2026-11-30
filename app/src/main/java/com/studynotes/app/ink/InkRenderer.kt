@@ -1,5 +1,6 @@
 package com.studynotes.app.ink
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
@@ -10,6 +11,7 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.graphics.ColorUtils
+import com.studynotes.app.data.model.ImageData
 import com.studynotes.app.data.model.PenType
 import com.studynotes.app.data.model.StrokeData
 import com.studynotes.app.data.model.StrokePoint
@@ -41,6 +43,7 @@ class InkRenderer {
     private val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val rect = RectF()
     private val layoutCache = HashMap<String, StaticLayout>()
+    private val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val textOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
     fun clearCache() {
@@ -54,13 +57,38 @@ class InkRenderer {
         strokes: List<StrokeData>,
         tapes: List<TapeData>,
         texts: List<TextData>,
+        images: List<ImageData>,
         pageW: Float,
-        pageH: Float
+        pageH: Float,
+        imageProvider: (ImageData, Int) -> Bitmap?
     ) {
+        drawImages(canvas, images, pageW, pageH, imageProvider)
         drawHighlighters(canvas, strokes, pageW, pageH)
         drawTapes(canvas, tapes, pageW, pageH) { 1f }
         drawPens(canvas, strokes, pageW, pageH)
         drawTexts(canvas, texts, pageW, pageH)
+    }
+
+    fun imageBounds(img: ImageData, pageW: Float, pageH: Float, out: RectF) {
+        val left = img.x * pageW
+        val top = img.y * pageH
+        val w = img.width * pageW
+        out.set(left, top, left + w, top + w * img.aspect)
+    }
+
+    /** [imageProvider] receives the image and the width in canvas units it will be drawn at. */
+    fun drawImages(
+        canvas: Canvas,
+        images: List<ImageData>,
+        pageW: Float,
+        pageH: Float,
+        imageProvider: (ImageData, Int) -> Bitmap?
+    ) {
+        for (img in images) {
+            imageBounds(img, pageW, pageH, rect)
+            val bitmap = imageProvider(img, max(1, (img.width * pageW).toInt())) ?: continue
+            canvas.drawBitmap(bitmap, null, rect, imagePaint)
+        }
     }
 
     fun drawTexts(canvas: Canvas, texts: List<TextData>, pageW: Float, pageH: Float) {
