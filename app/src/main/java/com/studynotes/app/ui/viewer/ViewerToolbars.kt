@@ -538,6 +538,18 @@ private fun ActionButtons(
                 }
             )
             DropdownMenuItem(
+                text = { Text(stringResource(R.string.quick_tools)) },
+                trailingIcon = {
+                    if (toolState.quickBarVisible) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    }
+                },
+                onClick = {
+                    menuOpen = false
+                    onToolUpdate { it.copy(quickBarVisible = !it.quickBarVisible) }
+                }
+            )
+            DropdownMenuItem(
                 text = { Text(stringResource(R.string.palm_rejection)) },
                 trailingIcon = {
                     if (toolState.palmRejection) {
@@ -593,7 +605,7 @@ private fun ToolIconButton(icon: ImageVector, description: String, selected: Boo
     }
 }
 
-private fun toolIcon(mode: ToolMode): ImageVector = when (mode) {
+internal fun toolIcon(mode: ToolMode): ImageVector = when (mode) {
     ToolMode.BALLPOINT -> Icons.Rounded.Edit
     ToolMode.FOUNTAIN -> Icons.Rounded.Brush
     ToolMode.HIGHLIGHTER -> Icons.Rounded.Highlight
@@ -605,7 +617,7 @@ private fun toolIcon(mode: ToolMode): ImageVector = when (mode) {
     ToolMode.HAND -> Icons.Rounded.PanTool
 }
 
-private fun toolLabel(mode: ToolMode): Int = when (mode) {
+internal fun toolLabel(mode: ToolMode): Int = when (mode) {
     ToolMode.BALLPOINT -> R.string.tool_ballpoint
     ToolMode.FOUNTAIN -> R.string.tool_fountain
     ToolMode.HIGHLIGHTER -> R.string.tool_highlighter
@@ -891,4 +903,20 @@ fun TextEditDialog(
             }
         }
     )
+}
+
+internal fun paletteFor(tool: ToolMode): List<Color>? = when (tool) {
+    ToolMode.BALLPOINT, ToolMode.FOUNTAIN, ToolMode.TEXT -> InkPalette
+    ToolMode.HIGHLIGHTER -> HighlightPalette
+    ToolMode.LASER -> listOf(LaserRed, LaserCyan)
+    ToolMode.TAPE -> TapePalette
+    else -> null
+}
+
+internal fun sizePresetsFor(tool: ToolMode): List<Float>? = when (tool) {
+    ToolMode.BALLPOINT, ToolMode.FOUNTAIN -> PEN_SIZES
+    ToolMode.HIGHLIGHTER -> HIGHLIGHT_SIZES
+    ToolMode.ERASER -> ERASER_SIZES
+    ToolMode.TEXT -> TEXT_SIZE_PRESETS
+    else -> null
 }

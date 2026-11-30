@@ -109,5 +109,6 @@ data class ToolState(
     val textSize: Float = 24f,
     val palmRejection: Boolean = true,
     val zoomLocked: Boolean = false,
+    val quickBarVisible: Boolean = true,
     val studyMode: Boolean = false
 )

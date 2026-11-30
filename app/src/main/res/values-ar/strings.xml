@@ -104,4 +104,9 @@
     <string name="font_size">حجم الخط</string>
     <string name="font_smaller">تصغير الخط</string>
     <string name="font_larger">تكبير الخط</string>
+    <string name="quick_tools">الأدوات السريعة</string>
+    <string name="quick_customize">تخصيص الأداة السريعة</string>
+    <string name="quick_customize_hint">اضغط مطولًا على أداة سريعة لتغييرها</string>
+    <string name="quick_use_current">استخدام الأداة الحالية</string>
+    <string name="quick_drag">نقل الأدوات السريعة</string>
 </resources>

@@ -298,11 +298,10 @@ class DocumentView @JvmOverloads constructor(
     private val longPressRunnable = Runnable { triggerTemporaryEraser() }
     private var tapeStartX = 0f
     private var tapeStartY = 0f
-    private val laser = ArrayDeque<LaserPoint>()
+    private val laserStrokes = ArrayList<ArrayList<LaserPoint>>()
+    private var laserActive: ArrayList<LaserPoint>? = null
+    private var laserStopTime = 0L
     private val laserPath = Path()
-    private val laserX = FloatArray(LASER_MAX_POINTS)
-    private val laserY = FloatArray(LASER_MAX_POINTS)
-    private val laserT = LongArray(LASER_MAX_POINTS)
     private var cursorX = 0f
     private var cursorY = 0f
     private var cursorVisible = false
@@ -553,9 +552,9 @@ class DocumentView @JvmOverloads constructor(
         canvas.restore()
         manageBaseJobs(src, first, last)
         reportVisiblePage()
-        val laserActive = drawLaser(canvas, now)
+        val laserShown = drawLaser(canvas, now)
         drawEraserCursor(canvas)
-        if (tapeAnimating || laserActive) postInvalidateOnAnimation()
+        if (tapeAnimating || laserShown) postInvalidateOnAnimation()
     }
 
     private fun drawPage(canvas: Canvas, src: PdfPageSource, i: Int) {
@@ -683,42 +682,50 @@ class DocumentView @JvmOverloads constructor(
         )
     }
 
+    /**
+     * The whole laser drawing stays on screen while you write. Once you stop (lift the finger) it holds for a
+     * moment and then fades out together. Starting a new stroke brings everything back to full strength.
+     */
     private fun drawLaser(canvas: Canvas, now: Long): Boolean {
-        while (laser.isNotEmpty() && now - laser.first().t > LASER_FADE_MS) laser.removeFirst()
-        val holding = mode == Mode.DRAW && activeTool == ToolMode.LASER
-        if (laser.isEmpty() && !holding) return false
-        val n = laser.size
-        val base = 6f * density
-        val color = toolState.laserColorArgb
-
-        if (n >= 2) {
-            for (i in 0 until n) {
-                val p = laser[i]
-                laserX[i] = p.x
-                laserY[i] = p.y
-                laserT[i] = p.t
-            }
-            // The trail is split into a few contiguous chunks. Each chunk is ONE smooth path with a
-            // single alpha, so there are no overlapping round caps (which made the old trail look dashed).
-            val buckets = min(LASER_BUCKETS, n)
-            for (b in 0 until buckets) {
-                val from = b * n / buckets
-                val to = (b + 1) * n / buckets
-                if (to <= from) continue
-                val age = (now - laserT[to - 1]).toFloat() / LASER_FADE_MS
-                val f = (1f - age).coerceIn(0f, 1f)
-                if (f <= 0.01f) continue
-                val eased = f * f * (3f - 2f * f)
-                buildLaserPath(from, to, n)
-                strokeLaserPath(canvas, base * 3.2f, color, 0.10f * eased)
-                strokeLaserPath(canvas, base * 2.0f, color, 0.22f * eased)
-                strokeLaserPath(canvas, base * 1.2f, color, 0.55f * eased)
-                strokeLaserPath(canvas, base * 0.5f, 0xFFFFFFFF.toInt(), 0.95f * eased)
+        if (laserStrokes.isEmpty()) return false
+        val writing = laserActive != null
+        var alpha = 1f
+        if (!writing) {
+            val sinceStop = now - laserStopTime
+            if (sinceStop > LASER_HOLD_MS) {
+                val fade = 1f - (sinceStop - LASER_HOLD_MS).toFloat() / LASER_FADE_MS
+                if (fade <= 0f) {
+                    laserStrokes.clear()
+                    return false
+                }
+                alpha = fade * fade * (3f - 2f * fade)
             }
         }
-
-        if (holding && n > 0) {
-            val head = laser.last()
+        val base = 6f * density
+        val color = toolState.laserColorArgb
+        for (stroke in laserStrokes) {
+            if (stroke.isEmpty()) continue
+            if (stroke.size == 1) {
+                val p = stroke[0]
+                laserPaint.style = Paint.Style.FILL
+                laserPaint.color = color
+                laserPaint.alpha = (alpha * 60f).toInt()
+                canvas.drawCircle(p.x, p.y, base * 1.8f, laserPaint)
+                laserPaint.alpha = (alpha * 200f).toInt()
+                canvas.drawCircle(p.x, p.y, base * 0.9f, laserPaint)
+                laserPaint.color = 0xFFFFFFFF.toInt()
+                laserPaint.alpha = (alpha * 240f).toInt()
+                canvas.drawCircle(p.x, p.y, base * 0.4f, laserPaint)
+                continue
+            }
+            buildLaserPath(stroke)
+            strokeLaserPath(canvas, base * 3.2f, color, 0.10f * alpha)
+            strokeLaserPath(canvas, base * 2.0f, color, 0.22f * alpha)
+            strokeLaserPath(canvas, base * 1.2f, color, 0.60f * alpha)
+            strokeLaserPath(canvas, base * 0.5f, 0xFFFFFFFF.toInt(), 0.95f * alpha)
+        }
+        val head = laserActive?.lastOrNull()
+        if (head != null) {
             laserPaint.style = Paint.Style.FILL
             laserPaint.color = color
             laserPaint.alpha = 40
@@ -728,36 +735,32 @@ class DocumentView @JvmOverloads constructor(
             laserPaint.color = 0xFFFFFFFF.toInt()
             laserPaint.alpha = 235
             canvas.drawCircle(head.x, head.y, base * 0.45f, laserPaint)
-            laserPaint.style = Paint.Style.STROKE
         }
+        laserPaint.style = Paint.Style.STROKE
         return true
     }
 
-    /** Smooth path through pieces from..to-1 using midpoint quadratic segments, so chunks join seamlessly. */
-    private fun buildLaserPath(from: Int, to: Int, n: Int) {
+    /** One smooth path through the whole stroke (midpoint quadratic segments), like the pens. */
+    private fun buildLaserPath(points: List<LaserPoint>) {
         val path = laserPath
         path.rewind()
-        for (i in from until to) {
-            when {
-                i == 0 -> {
-                    path.moveTo(laserX[0], laserY[0])
-                    path.lineTo((laserX[0] + laserX[1]) / 2f, (laserY[0] + laserY[1]) / 2f)
-                }
-                i == n - 1 -> {
-                    if (i == from) path.moveTo((laserX[n - 2] + laserX[n - 1]) / 2f, (laserY[n - 2] + laserY[n - 1]) / 2f)
-                    path.lineTo(laserX[n - 1], laserY[n - 1])
-                }
-                else -> {
-                    if (i == from) path.moveTo((laserX[i - 1] + laserX[i]) / 2f, (laserY[i - 1] + laserY[i]) / 2f)
-                    path.quadTo(laserX[i], laserY[i], (laserX[i] + laserX[i + 1]) / 2f, (laserY[i] + laserY[i + 1]) / 2f)
-                }
-            }
+        val n = points.size
+        path.moveTo(points[0].x, points[0].y)
+        if (n == 2) {
+            path.lineTo(points[1].x, points[1].y)
+            return
         }
+        for (i in 1 until n - 1) {
+            val a = points[i]
+            val b = points[i + 1]
+            path.quadTo(a.x, a.y, (a.x + b.x) / 2f, (a.y + b.y) / 2f)
+        }
+        path.lineTo(points[n - 1].x, points[n - 1].y)
     }
 
     private fun strokeLaserPath(canvas: Canvas, width: Float, color: Int, alpha: Float) {
         laserPaint.style = Paint.Style.STROKE
-        laserPaint.strokeCap = Paint.Cap.BUTT
+        laserPaint.strokeCap = Paint.Cap.ROUND
         laserPaint.strokeJoin = Paint.Join.ROUND
         laserPaint.strokeWidth = width
         laserPaint.color = color
@@ -1251,7 +1254,7 @@ class DocumentView @JvmOverloads constructor(
             activePointerId = event.getPointerId(idx)
             mode = Mode.DRAW
             drawPage = -1
-            addLaserPoint(x, y, event.eventTime)
+            beginLaserStroke(x, y)
             invalidate()
             return
         }
@@ -1365,10 +1368,22 @@ class DocumentView @JvmOverloads constructor(
         livePoints.add(StrokePoint(px / pageW, py / ph, p, max(0L, time - liveStartTime)))
     }
 
-    private fun addLaserPoint(x: Float, y: Float, time: Long) {
-        laser.addLast(LaserPoint(x, y, time))
-        while (laser.size > LASER_MAX_POINTS) laser.removeFirst()
+    /** Every touch is its own stroke, so separate letters are never joined by a line. */
+    private fun beginLaserStroke(x: Float, y: Float) {
+        val stroke = ArrayList<LaserPoint>()
+        stroke.add(LaserPoint(x, y, 0L))
+        laserStrokes.add(stroke)
+        laserActive = stroke
     }
+
+    private fun addLaserPoint(x: Float, y: Float, time: Long) {
+        val stroke = laserActive ?: return
+        val last = stroke.lastOrNull()
+        if (last != null && hypot(x - last.x, y - last.y) < 1.5f) return
+        stroke.add(LaserPoint(x, y, time))
+        if (stroke.size > LASER_MAX_POINTS) stroke.removeAt(0)
+    }
+
 
     private fun updateLiveTape(x: Float, y: Float) {
         val page = drawPage
@@ -1474,6 +1489,10 @@ class DocumentView @JvmOverloads constructor(
 
     private fun finishDrawing(commit: Boolean) {
         removeCallbacks(longPressRunnable)
+        if (activeTool == ToolMode.LASER && laserActive != null) {
+            laserActive = null
+            laserStopTime = SystemClock.uptimeMillis()
+        }
         val page = drawPage
         when (activeTool) {
             ToolMode.BALLPOINT, ToolMode.FOUNTAIN, ToolMode.HIGHLIGHTER -> {
@@ -2000,8 +2019,8 @@ class DocumentView @JvmOverloads constructor(
         const val LONG_PRESS_MS = 500L
         const val IMAGE_CACHE_BYTES = 32 * 1024 * 1024
         const val HANDLE_DELETE = 5
-        const val LASER_MAX_POINTS = 400
-        const val LASER_BUCKETS = 14
+        const val LASER_MAX_POINTS = 1500
+        const val LASER_HOLD_MS = 500L
         const val TWO_FINGER_TAP_MS = 260L
         const val STYLUS_SESSION_MS = 60_000L
     }

@@ -63,6 +63,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -91,11 +92,15 @@ import com.studynotes.app.StudyNotesApp
 import com.studynotes.app.data.ImageStore
 import com.studynotes.app.data.model.ImageData
 import com.studynotes.app.data.model.TextData
+import com.studynotes.app.data.model.defaultQuickSlots
+import com.studynotes.app.data.model.toSlot
+import com.studynotes.app.data.model.withSlot
 import com.studynotes.app.data.model.ToolMode
 import com.studynotes.app.data.model.ToolbarEdge
 import com.studynotes.app.pdf.PdfPageSource
 import com.studynotes.app.ui.components.GlassSurface
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -144,6 +149,11 @@ fun PdfViewerScreen(
     var selectId by remember { mutableStateOf<String?>(null) }
     var selectNonce by remember { mutableIntStateOf(0) }
     var selectedText by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    val quickSlots by settings.quickSlots.collectAsStateWithLifecycle(initialValue = defaultQuickSlots())
+    var editingSlot by remember { mutableStateOf<Int?>(null) }
+    var quickSize by remember { mutableStateOf(IntSize.Zero) }
+    var quickOffset by remember { mutableStateOf<Offset?>(null) }
+    var quickLoaded by remember { mutableStateOf(false) }
     var pendingImagePage by remember { mutableIntStateOf(0) }
     var pendingImageX by remember { mutableFloatStateOf(0.5f) }
     var pendingImageY by remember { mutableFloatStateOf(0.5f) }
@@ -193,6 +203,24 @@ fun PdfViewerScreen(
                     it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
                 }
             }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val visible = settings.quickBarVisible.first()
+        viewModel.updateTool { it.copy(quickBarVisible = visible) }
+        quickLoaded = true
+    }
+    LaunchedEffect(toolState.quickBarVisible, quickLoaded) {
+        if (quickLoaded) settings.setQuickBarVisible(toolState.quickBarVisible)
+    }
+    LaunchedEffect(containerSize, quickSize) {
+        if (quickOffset == null && containerSize.width > 0 && quickSize.width > 0) {
+            val (fx, fy) = settings.quickBarPosition.first()
+            quickOffset = Offset(
+                fx.coerceIn(0f, 1f) * max(0, containerSize.width - quickSize.width),
+                fy.coerceIn(0f, 1f) * max(0, containerSize.height - quickSize.height)
+            )
         }
     }
 
@@ -479,6 +507,41 @@ fun PdfViewerScreen(
                 }
             }
 
+            // Five customizable quick tools, draggable anywhere.
+            if (toolState.quickBarVisible && !toolState.studyMode && quickSlots.size == 5) {
+                QuickToolsBar(
+                    slots = quickSlots,
+                    toolState = toolState,
+                    onSlotClick = { index -> viewModel.updateTool { it.withSlot(quickSlots[index]) } },
+                    onSlotLongClick = { index -> editingSlot = index },
+                    onDrag = { delta ->
+                        val current = quickOffset ?: Offset.Zero
+                        val maxX = max(0, containerSize.width - quickSize.width).toFloat()
+                        val maxY = max(0, containerSize.height - quickSize.height).toFloat()
+                        quickOffset = Offset(
+                            (current.x + delta.x).coerceIn(0f, maxX),
+                            (current.y + delta.y).coerceIn(0f, maxY)
+                        )
+                    },
+                    onDragEnd = {
+                        val current = quickOffset
+                        if (current != null) {
+                            val spanX = max(1, containerSize.width - quickSize.width).toFloat()
+                            val spanY = max(1, containerSize.height - quickSize.height).toFloat()
+                            scope.launch { settings.setQuickBarPosition(current.x / spanX, current.y / spanY) }
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .offset {
+                            val position = quickOffset ?: Offset.Zero
+                            IntOffset(position.x.roundToInt(), position.y.roundToInt())
+                        }
+                        .onSizeChanged { quickSize = it }
+                        .alpha(if (quickOffset == null) 0f else 1f)
+                )
+            }
+
             // Small button that brings the toolbar back when it is hidden.
             val showButtonAlignment = when (edge) {
                 ToolbarEdge.TOP -> Alignment.TopEnd
@@ -510,6 +573,22 @@ fun PdfViewerScreen(
                     }
                 }
             }
+        }
+    }
+
+    editingSlot?.let { index ->
+        if (index in quickSlots.indices) {
+            QuickSlotDialog(
+                slot = quickSlots[index],
+                currentTool = toolState.toSlot(),
+                onDismiss = { editingSlot = null },
+                onSave = { updated ->
+                    val list = quickSlots.toMutableList()
+                    list[index] = updated
+                    scope.launch { settings.setQuickSlots(list) }
+                    editingSlot = null
+                }
+            )
         }
     }
 

@@ -100,4 +100,9 @@
     <string name="font_size">Font size</string>
     <string name="font_smaller">Smaller text</string>
     <string name="font_larger">Larger text</string>
+    <string name="quick_tools">Quick tools</string>
+    <string name="quick_customize">Customize quick tool</string>
+    <string name="quick_customize_hint">Press and hold a quick tool to change it</string>
+    <string name="quick_use_current">Use current tool</string>
+    <string name="quick_drag">Move quick tools</string>
 </resources>

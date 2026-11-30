@@ -1,11 +1,16 @@
 package com.studynotes.app.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.google.gson.Gson
+import com.studynotes.app.data.model.QuickSlot
 import com.studynotes.app.data.model.ToolbarEdge
+import com.studynotes.app.data.model.defaultQuickSlots
 import com.studynotes.app.data.model.ViewMode
 import com.studynotes.app.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
@@ -23,6 +28,10 @@ class SettingsRepository(context: Context) {
         val THEME = stringPreferencesKey("theme_mode")
         val VIEW = stringPreferencesKey("view_mode")
         val TOOLBAR_EDGE = stringPreferencesKey("toolbar_edge")
+        val QUICK_SLOTS = stringPreferencesKey("quick_slots")
+        val QUICK_X = floatPreferencesKey("quick_x")
+        val QUICK_Y = floatPreferencesKey("quick_y")
+        val QUICK_VISIBLE = booleanPreferencesKey("quick_visible")
     }
 
     private val data = store.data.catch { e ->
@@ -40,6 +49,37 @@ class SettingsRepository(context: Context) {
     val toolbarEdge: Flow<ToolbarEdge> = data.map { prefs ->
         prefs[Keys.TOOLBAR_EDGE]?.let { runCatching { ToolbarEdge.valueOf(it) }.getOrNull() } ?: ToolbarEdge.TOP
     }.distinctUntilChanged()
+
+    private val gson = Gson()
+
+    val quickSlots: Flow<List<QuickSlot>> = data.map { prefs ->
+        val parsed = prefs[Keys.QUICK_SLOTS]?.let { json ->
+            runCatching { gson.fromJson(json, Array<QuickSlot>::class.java)?.toList() }.getOrNull()
+        }
+        if (parsed != null && parsed.size == 5) parsed else defaultQuickSlots()
+    }.distinctUntilChanged()
+
+    /** Position of the quick-tools bar as fractions (0..1) of the free screen area. */
+    val quickBarPosition: Flow<Pair<Float, Float>> = data.map { prefs ->
+        (prefs[Keys.QUICK_X] ?: 0.98f) to (prefs[Keys.QUICK_Y] ?: 0.35f)
+    }.distinctUntilChanged()
+
+    val quickBarVisible: Flow<Boolean> = data.map { prefs -> prefs[Keys.QUICK_VISIBLE] ?: true }.distinctUntilChanged()
+
+    suspend fun setQuickSlots(slots: List<QuickSlot>) {
+        store.edit { it[Keys.QUICK_SLOTS] = gson.toJson(slots) }
+    }
+
+    suspend fun setQuickBarPosition(x: Float, y: Float) {
+        store.edit {
+            it[Keys.QUICK_X] = x
+            it[Keys.QUICK_Y] = y
+        }
+    }
+
+    suspend fun setQuickBarVisible(visible: Boolean) {
+        store.edit { it[Keys.QUICK_VISIBLE] = visible }
+    }
 
     suspend fun setToolbarEdge(edge: ToolbarEdge) {
         store.edit { it[Keys.TOOLBAR_EDGE] = edge.name }
