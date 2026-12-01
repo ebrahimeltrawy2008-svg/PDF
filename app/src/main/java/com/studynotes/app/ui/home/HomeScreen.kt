@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.ViewList
@@ -103,6 +104,7 @@ private sealed interface HomeDialog {
 @Composable
 fun HomeScreen(
     onOpenDocument: (Long) -> Unit,
+    onOpenSettings: () -> Unit,
     viewModel: HomeViewModel = viewModel(factory = HomeViewModel.Factory)
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -171,6 +173,9 @@ fun HomeScreen(
                         } else {
                             Icon(Icons.Rounded.GridView, contentDescription = stringResource(R.string.switch_to_grid))
                         }
+                    }
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Rounded.Settings, contentDescription = stringResource(R.string.settings))
                     }
                     ThemeMenu(current = state.themeMode, onSelect = viewModel::setThemeMode)
                 },

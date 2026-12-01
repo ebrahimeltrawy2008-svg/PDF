@@ -1,6 +1,7 @@
 package com.studynotes.app.ui.viewer
 
 import android.app.Activity
+import android.content.res.Configuration
 import android.content.Context
 import android.content.ContextWrapper
 import android.net.Uri
@@ -29,7 +30,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -61,17 +62,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -116,6 +119,7 @@ private data class TextEditorState(
 fun PdfViewerScreen(
     documentId: Long,
     onBack: () -> Unit,
+    onSwitchDocument: (Long) -> Unit,
     viewModel: ViewerViewModel = viewModel(
         key = "viewer-$documentId",
         factory = ViewerViewModel.factory(documentId)
@@ -170,7 +174,23 @@ fun PdfViewerScreen(
     val gapPx = with(density) { 2.dp.roundToPx() }
     val bounds = dockBounds
     val boundsValid = chromeVisible && bounds != null && dockBoundsEdge == edge
-    val insetTopTarget = if (boundsValid && edge == ToolbarEdge.TOP) bounds!!.bottom.roundToInt() + gapPx else 0
+
+    // ---- File tabs (recent files) ----
+    val repository = (context.applicationContext as StudyNotesApp).repository
+    val openTabIds by settings.openTabs.collectAsStateWithLifecycle(initialValue = emptyList())
+    var tabTitles by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
+    var tabsBottomPx by remember { mutableIntStateOf(0) }
+    val configuration = LocalConfiguration.current
+    val wideLandscape = configuration.smallestScreenWidthDp >= 600 &&
+        configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val fileTabs = openTabIds.mapNotNull { id ->
+        val title = if (id == documentId) document?.title ?: tabTitles[id] else tabTitles[id]
+        title?.let { FileTab(id, it) }
+    }
+    val showTabs = toolState.tabsVisible && chromeVisible && fileTabs.isNotEmpty()
+    val tabsInset = if (showTabs) tabsBottomPx + gapPx else 0
+
+    val insetTopTarget = if (boundsValid && edge == ToolbarEdge.TOP) bounds!!.bottom.roundToInt() + gapPx else tabsInset
     val insetBottomTarget = if (boundsValid && edge == ToolbarEdge.BOTTOM) containerSize.height - bounds!!.top.roundToInt() + gapPx else 0
     val insetLeftTarget = if (boundsValid && edge == ToolbarEdge.LEFT) bounds!!.right.roundToInt() + gapPx else 0
     val insetRightTarget = if (boundsValid && edge == ToolbarEdge.RIGHT) containerSize.width - bounds!!.left.roundToInt() + gapPx else 0
@@ -207,12 +227,25 @@ fun PdfViewerScreen(
     }
 
     LaunchedEffect(Unit) {
-        val visible = settings.quickBarVisible.first()
-        viewModel.updateTool { it.copy(quickBarVisible = visible) }
+        val quick = settings.quickBarVisible.first()
+        val tabs = settings.showFileTabs.first()
+        viewModel.updateTool { it.copy(quickBarVisible = quick, tabsVisible = tabs) }
         quickLoaded = true
     }
     LaunchedEffect(toolState.quickBarVisible, quickLoaded) {
         if (quickLoaded) settings.setQuickBarVisible(toolState.quickBarVisible)
+    }
+    LaunchedEffect(toolState.tabsVisible, quickLoaded) {
+        if (quickLoaded) settings.setShowFileTabs(toolState.tabsVisible)
+    }
+    LaunchedEffect(documentId) { settings.addOpenTab(documentId) }
+    LaunchedEffect(openTabIds) {
+        val titles = LinkedHashMap<Long, String>()
+        for (id in openTabIds) {
+            val doc = repository.getDocument(id)
+            if (doc != null) titles[id] = doc.title else settings.removeOpenTab(id)
+        }
+        tabTitles = titles
     }
     LaunchedEffect(containerSize, quickSize) {
         if (quickOffset == null && containerSize.width > 0 && quickSize.width > 0) {
@@ -412,9 +445,48 @@ fun PdfViewerScreen(
                 when (target) {
                     ToolbarEdge.TOP -> Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(6.dp).then(marker))
                     ToolbarEdge.BOTTOM -> Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(6.dp).then(marker))
-                    ToolbarEdge.LEFT -> Box(Modifier.align(Alignment.CenterStart).fillMaxHeight().width(6.dp).then(marker))
-                    ToolbarEdge.RIGHT -> Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(6.dp).then(marker))
+                    ToolbarEdge.LEFT -> Box(Modifier.align(AbsoluteAlignment.CenterLeft).fillMaxHeight().width(6.dp).then(marker))
+                    ToolbarEdge.RIGHT -> Box(Modifier.align(AbsoluteAlignment.CenterRight).fillMaxHeight().width(6.dp).then(marker))
                 }
+            }
+
+            AnimatedVisibility(
+                visible = showTabs,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth(),
+                enter = slideInVertically { -it } + fadeIn(),
+                exit = slideOutVertically { -it } + fadeOut()
+            ) {
+                FileTabsBar(
+                    tabs = fileTabs,
+                    activeId = documentId,
+                    compact = wideLandscape,
+                    roundBottom = edge != ToolbarEdge.TOP,
+                    onSelect = { id ->
+                        if (id != documentId) {
+                            viewModel.flush()
+                            onSwitchDocument(id)
+                        }
+                    },
+                    onReorder = { ids -> scope.launch { settings.setOpenTabOrder(ids) } },
+                    onClose = { id ->
+                        scope.launch {
+                            val ids = openTabIds
+                            val index = ids.indexOf(id)
+                            settings.removeOpenTab(id)
+                            if (id == documentId) {
+                                val remaining = ids.filter { it != id }
+                                val next = remaining.getOrNull(index.coerceIn(0, max(0, remaining.size - 1)))
+                                viewModel.flush()
+                                if (next != null) onSwitchDocument(next) else onBack()
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { tabsBottomPx = it.boundsInRoot().bottom.roundToInt() }
+                )
             }
 
             val enter: EnterTransition = when (edge) {
@@ -429,16 +501,17 @@ fun PdfViewerScreen(
                 ToolbarEdge.LEFT -> slideOutHorizontally { -it } + fadeOut()
                 ToolbarEdge.RIGHT -> slideOutHorizontally { it } + fadeOut()
             }
+            val tabsPad = if (showTabs) with(density) { tabsBottomPx.toDp() } else 0.dp
             val dockModifier = when (edge) {
-                ToolbarEdge.TOP -> Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                ToolbarEdge.TOP -> Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = tabsPad)
                 ToolbarEdge.BOTTOM -> Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                ToolbarEdge.LEFT -> Modifier.align(Alignment.CenterStart).fillMaxHeight()
-                ToolbarEdge.RIGHT -> Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+                ToolbarEdge.LEFT -> Modifier.align(AbsoluteAlignment.CenterLeft).fillMaxHeight().padding(top = tabsPad)
+                ToolbarEdge.RIGHT -> Modifier.align(AbsoluteAlignment.CenterRight).fillMaxHeight().padding(top = tabsPad)
             }
 
             AnimatedVisibility(
                 visible = chromeVisible,
-                modifier = dockModifier.offset { IntOffset(dragOffset.x.roundToInt(), dragOffset.y.roundToInt()) },
+                modifier = dockModifier.absoluteOffset { IntOffset(dragOffset.x.roundToInt(), dragOffset.y.roundToInt()) },
                 enter = enter,
                 exit = exit
             ) {
@@ -532,22 +605,22 @@ fun PdfViewerScreen(
                         }
                     },
                     modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .offset {
+                        .align(AbsoluteAlignment.TopLeft)
+                        .absoluteOffset {
                             val position = quickOffset ?: Offset.Zero
                             IntOffset(position.x.roundToInt(), position.y.roundToInt())
                         }
                         .onSizeChanged { quickSize = it }
-                        .alpha(if (quickOffset == null) 0f else 1f)
+                        .graphicsLayer { alpha = if (quickOffset == null) 0f else 1f }
                 )
             }
 
             // Small button that brings the toolbar back when it is hidden.
             val showButtonAlignment = when (edge) {
-                ToolbarEdge.TOP -> Alignment.TopEnd
-                ToolbarEdge.BOTTOM -> Alignment.BottomEnd
-                ToolbarEdge.LEFT -> Alignment.TopStart
-                ToolbarEdge.RIGHT -> Alignment.TopEnd
+                ToolbarEdge.TOP -> AbsoluteAlignment.TopRight
+                ToolbarEdge.BOTTOM -> AbsoluteAlignment.BottomRight
+                ToolbarEdge.LEFT -> AbsoluteAlignment.TopLeft
+                ToolbarEdge.RIGHT -> AbsoluteAlignment.TopRight
             }
             AnimatedVisibility(
                 visible = !chromeVisible,

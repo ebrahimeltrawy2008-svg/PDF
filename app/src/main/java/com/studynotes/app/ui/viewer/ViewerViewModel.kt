@@ -38,7 +38,8 @@ import kotlinx.coroutines.withContext
 
 class ViewerViewModel(
     private val repository: AppRepository,
-    val documentId: Long
+    val documentId: Long,
+    toolStateFlow: MutableStateFlow<ToolState>
 ) : ViewModel() {
 
     val document: StateFlow<DocumentEntity?> = repository.observeDocument(documentId)
@@ -47,8 +48,13 @@ class ViewerViewModel(
     private val _pages = MutableStateFlow<Map<Int, PageEditState>>(emptyMap())
     val pages: StateFlow<Map<Int, PageEditState>> = _pages.asStateFlow()
 
-    private val _toolState = MutableStateFlow(ToolState())
+    private val _toolState = toolStateFlow
     val toolState: StateFlow<ToolState> = _toolState.asStateFlow()
+
+    init {
+        // Study mode is per reading session; everything else carries over from the previous file.
+        _toolState.update { it.copy(studyMode = false) }
+    }
 
     private val _revealedTapeIds = MutableStateFlow<Set<String>>(emptySet())
     val revealedTapeIds: StateFlow<Set<String>> = _revealedTapeIds.asStateFlow()
@@ -371,7 +377,7 @@ class ViewerViewModel(
         fun factory(documentId: Long) = viewModelFactory {
             initializer {
                 val app = this[APPLICATION_KEY] as StudyNotesApp
-                ViewerViewModel(app.repository, documentId)
+                ViewerViewModel(app.repository, documentId, app.toolStateFlow)
             }
         }
     }

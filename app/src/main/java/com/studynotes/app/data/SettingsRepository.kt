@@ -32,6 +32,8 @@ class SettingsRepository(context: Context) {
         val QUICK_X = floatPreferencesKey("quick_x")
         val QUICK_Y = floatPreferencesKey("quick_y")
         val QUICK_VISIBLE = booleanPreferencesKey("quick_visible")
+        val SHOW_TABS = booleanPreferencesKey("show_file_tabs")
+        val OPEN_TABS = stringPreferencesKey("open_tabs")
     }
 
     private val data = store.data.catch { e ->
@@ -66,6 +68,43 @@ class SettingsRepository(context: Context) {
 
     val quickBarVisible: Flow<Boolean> = data.map { prefs -> prefs[Keys.QUICK_VISIBLE] ?: true }.distinctUntilChanged()
 
+    val showFileTabs: Flow<Boolean> = data.map { prefs -> prefs[Keys.SHOW_TABS] ?: true }.distinctUntilChanged()
+
+    /** Documents shown as tabs in the reader, oldest first. */
+    val openTabs: Flow<List<Long>> = data.map { prefs -> parseTabs(prefs[Keys.OPEN_TABS]) }.distinctUntilChanged()
+
+    suspend fun setShowFileTabs(show: Boolean) {
+        store.edit { it[Keys.SHOW_TABS] = show }
+    }
+
+    suspend fun addOpenTab(documentId: Long) {
+        store.edit { prefs ->
+            val tabs = parseTabs(prefs[Keys.OPEN_TABS]).toMutableList()
+            if (documentId !in tabs) {
+                tabs.add(documentId)
+                while (tabs.size > MAX_TABS) {
+                    val oldest = tabs.firstOrNull { it != documentId } ?: break
+                    tabs.remove(oldest)
+                }
+                prefs[Keys.OPEN_TABS] = tabs.joinToString(",")
+            }
+        }
+    }
+
+    suspend fun setOpenTabOrder(ids: List<Long>) {
+        store.edit { it[Keys.OPEN_TABS] = ids.joinToString(",") }
+    }
+
+    suspend fun removeOpenTab(documentId: Long) {
+        store.edit { prefs ->
+            val tabs = parseTabs(prefs[Keys.OPEN_TABS]).filter { it != documentId }
+            prefs[Keys.OPEN_TABS] = tabs.joinToString(",")
+        }
+    }
+
+    private fun parseTabs(raw: String?): List<Long> =
+        raw?.split(',')?.mapNotNull { it.trim().toLongOrNull() } ?: emptyList()
+
     suspend fun setQuickSlots(slots: List<QuickSlot>) {
         store.edit { it[Keys.QUICK_SLOTS] = gson.toJson(slots) }
     }
@@ -91,5 +130,9 @@ class SettingsRepository(context: Context) {
 
     suspend fun setViewMode(mode: ViewMode) {
         store.edit { it[Keys.VIEW] = mode.name }
+    }
+
+    private companion object {
+        const val MAX_TABS = 8
     }
 }

@@ -12,10 +12,12 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.studynotes.app.ui.home.HomeScreen
+import com.studynotes.app.ui.settings.SettingsScreen
 import com.studynotes.app.ui.viewer.PdfViewerScreen
 
 object Routes {
     const val HOME = "home"
+    const val SETTINGS = "settings"
     const val VIEWER_ARG = "documentId"
     const val VIEWER = "viewer/{$VIEWER_ARG}"
     fun viewer(documentId: Long) = "viewer/$documentId"
@@ -33,7 +35,13 @@ fun AppNavigation() {
         popExitTransition = { fadeOut(tween(200)) + scaleOut(targetScale = 0.96f, animationSpec = tween(200)) }
     ) {
         composable(Routes.HOME) {
-            HomeScreen(onOpenDocument = { id -> navController.navigate(Routes.viewer(id)) })
+            HomeScreen(
+                onOpenDocument = { id -> navController.navigate(Routes.viewer(id)) },
+                onOpenSettings = { navController.navigate(Routes.SETTINGS) }
+            )
+        }
+        composable(Routes.SETTINGS) {
+            SettingsScreen(onBack = { navController.popBackStack() })
         }
         composable(
             route = Routes.VIEWER,
@@ -42,7 +50,11 @@ fun AppNavigation() {
             val documentId = entry.arguments?.getLong(Routes.VIEWER_ARG) ?: return@composable
             PdfViewerScreen(
                 documentId = documentId,
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack() },
+                onSwitchDocument = { id ->
+                    // Replace the open file with the chosen one; Back still returns to the library.
+                    navController.navigate(Routes.viewer(id)) { popUpTo(Routes.HOME) }
+                }
             )
         }
     }
