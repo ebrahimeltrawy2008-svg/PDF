@@ -108,6 +108,8 @@
     <string name="settings">Settings</string>
     <string name="settings_appearance">Appearance</string>
     <string name="settings_reader">Reader</string>
+    <string name="settings_zoom_out">Zoom out below page width</string>
+    <string name="settings_zoom_out_desc">Off keeps the page at full width. On lets you zoom out further, and drag the page with one finger from the empty space beside it, even while a tool is active</string>
     <string name="settings_file_tabs">File tabs</string>
     <string name="settings_file_tabs_desc">Show your recent files as tabs above the page</string>
     <string name="settings_quick_tools_desc">Show the floating bar with five quick tools</string>
