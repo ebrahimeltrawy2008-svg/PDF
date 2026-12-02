@@ -6,6 +6,13 @@
         android:name="android.hardware.touchscreen"
         android:required="true" />
 
+    <!-- The updater reads the latest release from the GitHub API. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Lets the app hand the downloaded APK to Android's installer. The user still has to allow
+         "install unknown apps" for this app once, on the Android settings screen. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <application
         android:name=".StudyNotesApp"
         android:allowBackup="true"
@@ -29,6 +36,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Shares the downloaded APK with the system installer. A file:// uri would crash with
+             FileUriExposedException on Android 7 and newer, so the APK goes through this provider. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
     </application>
 
