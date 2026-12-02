@@ -118,4 +118,24 @@
     <string name="size_dialog_title">Tool size</string>
     <string name="size_reset">Reset</string>
     <string name="size_empty_slot">Custom size: press and hold to set</string>
+
+    <!-- Updater -->
+    <string name="settings_updates">Updates</string>
+    <string name="update_current_version">Installed version</string>
+    <string name="update_check">Check for update</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_latest">You already have the latest version</string>
+    <string name="update_available">Update available: v%1$s</string>
+    <string name="update_download">Download update</string>
+    <string name="update_downloading">Downloading… %1$d%%</string>
+    <string name="update_install">Install update</string>
+    <string name="update_allow_install">Allow installs</string>
+    <string name="update_allow_install_desc">Android needs your permission before it can install this update. Tap the button, then allow “Study Notes”.</string>
+    <string name="update_retry">Try again</string>
+    <string name="update_error_no_release">There is no published release on GitHub yet</string>
+    <string name="update_error_no_apk">The release has no APK file attached</string>
+    <string name="update_error_network">Couldn\'t reach GitHub. Check your internet connection.</string>
+    <string name="update_error_download">The download failed. Try again.</string>
+    <string name="update_error_install">Couldn\'t open the installer</string>
+    <string name="update_error_unknown">Something went wrong</string>
 </resources>
