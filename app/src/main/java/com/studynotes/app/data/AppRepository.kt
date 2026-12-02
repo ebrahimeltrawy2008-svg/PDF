@@ -17,7 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.UUID
+import java.security.MessageDigest
 
 class AppRepository(context: Context, db: AppDatabase) {
 
@@ -126,10 +126,13 @@ class AppRepository(context: Context, db: AppDatabase) {
      */
     suspend fun importExternalPdf(uri: Uri): Result<DocumentEntity> = withContext(Dispatchers.IO) {
         runCatching {
-            documentDao.getAll().firstOrNull { it.uriString == uri.toString() }?.let { return@runCatching it }
-
             val dir = File(appContext.filesDir, "opened").apply { mkdirs() }
-            val target = File(dir, "${System.currentTimeMillis()}-${UUID.randomUUID()}.pdf")
+            // The copy is named after the uri it came in on, so opening the same file a second time
+            // finds the entry we already made instead of copying the whole PDF again.
+            val target = File(dir, sourceKey(uri) + ".pdf")
+            val targetUri = Uri.fromFile(target).toString()
+            documentDao.getAll().firstOrNull { it.uriString == targetUri }?.let { return@runCatching it }
+
             try {
                 val input = resolver.openInputStream(uri) ?: throw IllegalStateException("Unable to open PDF")
                 input.use { src -> target.outputStream().use { out -> src.copyTo(out) } }
@@ -143,7 +146,7 @@ class AppRepository(context: Context, db: AppDatabase) {
                 val document = DocumentEntity(
                     folderId = null,
                     title = title,
-                    uriString = Uri.fromFile(target).toString(),
+                    uriString = targetUri,
                     fileSizeBytes = target.length(),
                     pageCount = pageCount
                 )
@@ -155,6 +158,13 @@ class AppRepository(context: Context, db: AppDatabase) {
             }
         }
     }
+
+    /** Stable, filesystem-safe name for a PDF handed over by another app, derived from its uri. */
+    private fun sourceKey(uri: Uri): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(uri.toString().toByteArray(Charsets.UTF_8))
+            .take(16)
+            .joinToString("") { "%02x".format(it) }
 
     private fun deleteLocalCopies(uris: List<String>) {
         val dir = File(appContext.filesDir, "opened")

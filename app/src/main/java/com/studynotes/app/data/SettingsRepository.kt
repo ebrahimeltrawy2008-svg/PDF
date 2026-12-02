@@ -37,6 +37,7 @@ class SettingsRepository(context: Context) {
         val SHOW_TABS = booleanPreferencesKey("show_file_tabs")
         val SIZE_PRESETS = stringPreferencesKey("size_presets")
         val OPEN_TABS = stringPreferencesKey("open_tabs")
+        val ALLOW_ZOOM_OUT = booleanPreferencesKey("allow_zoom_out")
     }
 
     private val data = store.data.catch { e ->
@@ -71,6 +72,9 @@ class SettingsRepository(context: Context) {
 
     val quickBarVisible: Flow<Boolean> = data.map { prefs -> prefs[Keys.QUICK_VISIBLE] ?: true }.distinctUntilChanged()
 
+    /** When true the page may be zoomed out below fit-width. Off keeps the page locked to fit-width. */
+    val allowZoomOut: Flow<Boolean> = data.map { prefs -> prefs[Keys.ALLOW_ZOOM_OUT] ?: false }.distinctUntilChanged()
+
     val showFileTabs: Flow<Boolean> = data.map { prefs -> prefs[Keys.SHOW_TABS] ?: true }.distinctUntilChanged()
 
     /** Documents shown as tabs in the reader, oldest first. */
@@ -100,6 +104,10 @@ class SettingsRepository(context: Context) {
         return defaults.mapValues { (key, fallback) ->
             parsed[key]?.takeIf { it.size == fallback.size }?.map { it.toFloat() } ?: fallback
         }
+    }
+
+    suspend fun setAllowZoomOut(allow: Boolean) {
+        store.edit { it[Keys.ALLOW_ZOOM_OUT] = allow }
     }
 
     suspend fun setShowFileTabs(show: Boolean) {
