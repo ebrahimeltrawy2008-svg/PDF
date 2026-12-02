@@ -42,6 +42,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val theme by settings.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
     val showTabs by settings.showFileTabs.collectAsStateWithLifecycle(initialValue = true)
+    val allowZoomOut by settings.allowZoomOut.collectAsStateWithLifecycle(initialValue = false)
     val showQuick by settings.quickBarVisible.collectAsStateWithLifecycle(initialValue = true)
 
     Scaffold(
@@ -103,6 +104,13 @@ fun SettingsScreen(onBack: () -> Unit) {
                 description = stringResource(R.string.settings_quick_tools_desc),
                 checked = showQuick,
                 onCheckedChange = { scope.launch { settings.setQuickBarVisible(it) } }
+            )
+
+            SwitchRow(
+                title = stringResource(R.string.settings_zoom_out),
+                description = stringResource(R.string.settings_zoom_out_desc),
+                checked = allowZoomOut,
+                onCheckedChange = { scope.launch { settings.setAllowZoomOut(it) } }
             )
 
             // Updater: installed version, "check for update", download and install.
