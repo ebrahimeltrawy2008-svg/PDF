@@ -588,13 +588,18 @@ class DocumentView @JvmOverloads constructor(
         canvas.translate(sx, sy)
         canvas.scale(zoom, zoom)
         ink.drawImages(canvas, images, pageW, ph, imageProvider)
-        ink.drawHighlighters(canvas, strokes, pageW, ph)
+        val liveHighlight = if (mode == Mode.DRAW && drawPage == i && activeTool == ToolMode.HIGHLIGHTER && livePoints.isNotEmpty()) {
+            liveStroke()
+        } else {
+            null
+        }
+        ink.drawHighlighters(canvas, strokes, pageW, ph, liveHighlight)
         ink.drawTapes(canvas, tapes, pageW, ph, alphaOf)
         ink.drawPens(canvas, strokes, pageW, ph)
         ink.drawTexts(canvas, texts, pageW, ph)
         if (toolState.mode == ToolMode.TEXT) ink.drawTextOutlines(canvas, texts, pageW, ph)
         if (mode == Mode.DRAW && drawPage == i) {
-            if (activeTool == ToolMode.BALLPOINT || activeTool == ToolMode.FOUNTAIN || activeTool == ToolMode.HIGHLIGHTER) {
+            if (activeTool == ToolMode.BALLPOINT || activeTool == ToolMode.FOUNTAIN) {
                 if (livePoints.isNotEmpty()) ink.drawLive(canvas, liveStroke(), pageW, ph)
             } else if (activeTool == ToolMode.TAPE) {
                 liveTape?.let { ink.drawTapes(canvas, listOf(it), pageW, ph) { 0.9f } }

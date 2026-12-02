@@ -45,6 +45,7 @@ import com.studynotes.app.data.model.QuickSlot
 import com.studynotes.app.data.model.ToolMode
 import com.studynotes.app.data.model.ToolState
 import com.studynotes.app.data.model.matches
+import com.studynotes.app.data.model.sizePresetKey
 import com.studynotes.app.ui.components.GlassSurface
 import kotlin.math.abs
 
@@ -152,16 +153,20 @@ fun QuickSlotDialog(
     var tool by remember { mutableStateOf(slot.tool) }
     var color by remember { mutableIntStateOf(slot.colorArgb) }
     var size by remember { mutableFloatStateOf(slot.size) }
+    val sizeState = LocalSizePresets.current
+    fun sizesOf(t: ToolMode): List<Float>? =
+        sizePresetKey(t)?.let { key -> sizeState.values[key]?.filter { it > 0f } }
+
     val palette = paletteFor(tool)
-    val presets = sizePresetsFor(tool)
+    val presets = sizesOf(tool)
 
     fun choose(newTool: ToolMode) {
         tool = newTool
         paletteFor(newTool)?.let { colors ->
             if (colors.none { it.toArgb() == color }) color = colors.first().toArgb()
         }
-        sizePresetsFor(newTool)?.let { sizes ->
-            if (sizes.none { abs(it - size) < 0.01f }) size = sizes[1]
+        sizesOf(newTool)?.let { sizes ->
+            if (sizes.isNotEmpty() && sizes.none { abs(it - size) < 0.01f }) size = sizes.getOrElse(1) { sizes.first() }
         }
     }
 

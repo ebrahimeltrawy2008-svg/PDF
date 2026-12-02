@@ -117,4 +117,9 @@
     <string name="settings_quick_tools_desc">اعرض الشريط العائم الذي يحتوي على خمس أدوات سريعة</string>
     <string name="file_tabs">علامات تبويب الملفات</string>
     <string name="close_tab">إغلاق التبويب</string>
+    <string name="opacity">الشفافية</string>
+    <string name="done">تم</string>
+    <string name="size_dialog_title">حجم الأداة</string>
+    <string name="size_reset">إعادة ضبط</string>
+    <string name="size_empty_slot">حجم مخصص: اضغط مطولًا لتحديده</string>
 </resources>

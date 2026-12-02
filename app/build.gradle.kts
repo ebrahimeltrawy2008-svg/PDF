@@ -5,6 +5,9 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+val signingKeystorePath: String? = System.getenv("KEYSTORE_PATH")
+val hasSharedKey: Boolean = signingKeystorePath != null && file(signingKeystorePath).exists()
+
 android {
     namespace = "com.studynotes.app"
     compileSdk = 34
@@ -13,18 +16,40 @@ android {
         applicationId = "com.studynotes.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        // Every CI run gets a higher versionCode, so a new build always installs over the previous one.
+        val runNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionCode = runNumber
+        versionName = "1.0.$runNumber"
         vectorDrawables {
             useSupportLibrary = true
         }
     }
 
+    // The signing key is NOT stored in the repository. GitHub Actions restores it from repository secrets and
+    // passes it in through environment variables, so every build (debug and release) is signed with the same
+    // private key and installs over the previous one. Without those variables (a fork, a local build) Gradle
+    // falls back to its temporary debug key and the build still works.
+    signingConfigs {
+        if (hasSharedKey) {
+            create("shared") {
+                storeFile = file(signingKeystorePath!!)
+                storeType = "pkcs12"
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+    val appSigning = if (hasSharedKey) signingConfigs.getByName("shared") else signingConfigs.getByName("debug")
+
     buildTypes {
         debug {
             isMinifyEnabled = false
+            signingConfig = appSigning
         }
         release {
+            signingConfig = appSigning
+            // Shrinking stays off: Gson and Room read classes by reflection and would need keep rules first.
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }

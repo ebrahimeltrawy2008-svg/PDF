@@ -113,4 +113,9 @@
     <string name="settings_quick_tools_desc">Show the floating bar with five quick tools</string>
     <string name="file_tabs">File tabs</string>
     <string name="close_tab">Close tab</string>
+    <string name="opacity">Opacity</string>
+    <string name="done">Done</string>
+    <string name="size_dialog_title">Tool size</string>
+    <string name="size_reset">Reset</string>
+    <string name="size_empty_slot">Custom size: press and hold to set</string>
 </resources>

@@ -2,6 +2,8 @@ package com.studynotes.app.ui.viewer
 
 import android.content.res.Configuration
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -102,6 +104,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.studynotes.app.R
 import com.studynotes.app.data.model.EraserMode
+import com.studynotes.app.data.model.defaultSizePresets
 import com.studynotes.app.data.model.ToolMode
 import com.studynotes.app.data.model.ToolState
 import com.studynotes.app.data.model.ToolbarEdge
@@ -114,11 +117,8 @@ import com.studynotes.app.ui.theme.TapePalette
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
-private val PEN_SIZES = listOf(2f, 4.5f, 9f)
-private val HIGHLIGHT_SIZES = listOf(10f, 18f, 30f)
-private val ERASER_SIZES = listOf(20f, 40f, 80f)
-private val TEXT_SIZE_PRESETS = listOf(16f, 24f, 36f)
 private val TRAY_SHAPE = RoundedCornerShape(18.dp)
 
 /** True on tablets held sideways: smaller controls and a single-row toolbar to leave more room for the page. */
@@ -792,11 +792,11 @@ private fun ToolOptions(
     when (toolState.mode) {
         ToolMode.BALLPOINT, ToolMode.FOUNTAIN -> {
             ColorDots(InkPalette, toolState.penColorArgb) { argb -> onToolUpdate { it.copy(penColorArgb = argb) } }
-            SizeDots(PEN_SIZES, toolState.penWidth) { v -> onToolUpdate { it.copy(penWidth = v) } }
+            SizeDots("pen", 1f..24f, toolState.penWidth) { v -> onToolUpdate { it.copy(penWidth = v) } }
         }
         ToolMode.HIGHLIGHTER -> {
-            ColorDots(HighlightPalette, toolState.highlighterColorArgb) { argb -> onToolUpdate { it.copy(highlighterColorArgb = argb) } }
-            SizeDots(HIGHLIGHT_SIZES, toolState.highlighterWidth) { v -> onToolUpdate { it.copy(highlighterWidth = v) } }
+            ColorDots(HighlightPalette, toolState.highlighterColorArgb, highlighter = true) { argb -> onToolUpdate { it.copy(highlighterColorArgb = argb) } }
+            SizeDots("highlighter", 4f..60f, toolState.highlighterWidth) { v -> onToolUpdate { it.copy(highlighterWidth = v) } }
         }
         ToolMode.ERASER -> {
             MiniToggle(
@@ -811,13 +811,13 @@ private fun ToolOptions(
                 selected = toolState.eraserMode == EraserMode.AREA,
                 onClick = { onToolUpdate { it.copy(eraserMode = EraserMode.AREA) } }
             )
-            SizeDots(ERASER_SIZES, toolState.eraserWidth) { v -> onToolUpdate { it.copy(eraserWidth = v) } }
+            SizeDots("eraser", 6f..160f, toolState.eraserWidth) { v -> onToolUpdate { it.copy(eraserWidth = v) } }
         }
         ToolMode.LASER -> {
-            ColorDots(listOf(LaserRed, LaserCyan), toolState.laserColorArgb) { argb -> onToolUpdate { it.copy(laserColorArgb = argb) } }
+            ColorDots(listOf(LaserRed, LaserCyan), toolState.laserColorArgb, opacity = false) { argb -> onToolUpdate { it.copy(laserColorArgb = argb) } }
         }
         ToolMode.TAPE -> {
-            ColorDots(TapePalette, toolState.tapeColorArgb) { argb -> onToolUpdate { it.copy(tapeColorArgb = argb) } }
+            ColorDots(TapePalette, toolState.tapeColorArgb, opacity = false) { argb -> onToolUpdate { it.copy(tapeColorArgb = argb) } }
             MiniToggle(
                 icon = Icons.Rounded.Texture,
                 description = stringResource(R.string.tape_striped),
@@ -827,6 +827,7 @@ private fun ToolOptions(
         }
         ToolMode.TEXT -> {
             ColorDots(InkPalette, toolState.textColorArgb) { argb -> onToolUpdate { it.copy(textColorArgb = argb) } }
+            SizeDots("text", 8f..120f, toolState.textSize) { v -> onToolUpdate { it.copy(textSize = v) } }
             FontStepper(toolState.textSize) { v -> onToolUpdate { it.copy(textSize = v) } }
         }
         ToolMode.IMAGE, ToolMode.HAND -> {
@@ -889,47 +890,135 @@ private fun MiniToggle(icon: ImageVector, description: String, selected: Boolean
     }
 }
 
+/**
+ * Color choices. Tap to use a color; press and hold one to open more shades and the opacity slider.
+ * A color picked from the shades that is not in the palette shows up as an extra, selected dot.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ColorDots(colors: List<Color>, selectedArgb: Int, onSelect: (Int) -> Unit) {
-    colors.forEach { color ->
-        val argb = color.toArgb()
-        val selected = argb == selectedArgb
+private fun ColorDots(
+    colors: List<Color>,
+    selectedArgb: Int,
+    opacity: Boolean = true,
+    highlighter: Boolean = false,
+    onSelect: (Int) -> Unit
+) {
+    var shadesBase by remember { mutableStateOf<Int?>(null) }
+    val selectedRgb = selectedArgb and 0xFFFFFF
+    val palette = colors.map { it.toArgb() }
+    val dots = if (palette.any { (it and 0xFFFFFF) == selectedRgb }) palette else palette + (selectedArgb or (0xFF shl 24))
+    val keepAlpha = ((selectedArgb ushr 24) and 0xFF).let { if (it == 0) 255 else it }
+    dots.forEach { argb ->
+        val selected = (argb and 0xFFFFFF) == selectedRgb
         Box(
             modifier = Modifier
                 .size(sz(26, 22))
                 .clip(CircleShape)
-                .background(color)
+                .background(Color(argb or (0xFF shl 24)))
                 .border(
                     width = if (selected) 3.dp else 1.dp,
                     color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                     shape = CircleShape
                 )
-                .clickable { onSelect(argb) }
+                .combinedClickable(
+                    onClick = {
+                        onSelect(if (opacity) (keepAlpha shl 24) or (argb and 0xFFFFFF) else argb or (0xFF shl 24))
+                    },
+                    onLongClick = { shadesBase = argb }
+                )
+        )
+    }
+    shadesBase?.let { base ->
+        ColorShadePopup(
+            base = base,
+            current = selectedArgb,
+            opacity = opacity,
+            highlighter = highlighter,
+            onDismiss = { shadesBase = null },
+            onPick = onSelect
         )
     }
 }
 
+private fun dotDiameter(size: Float, range: ClosedFloatingPointRange<Float>): Dp {
+    val t = ((size - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
+    return (5f + sqrt(t) * 11f).dp
+}
+
+/**
+ * Four size slots. Tap to use one, press and hold to change it. Slot four starts empty (a "+") and can be
+ * filled with any size you like.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SizeDots(presets: List<Float>, current: Float, onSelect: (Float) -> Unit) {
-    val selectedIndex = presets.indices.minByOrNull { abs(presets[it] - current) } ?: 0
-    val diameters = listOf(6.dp, 10.dp, 14.dp)
+private fun SizeDots(
+    key: String,
+    range: ClosedFloatingPointRange<Float>,
+    current: Float,
+    onSelect: (Float) -> Unit
+) {
+    val state = LocalSizePresets.current
+    val presets = state.values[key] ?: listOf(0f, 0f, 0f, 0f)
+    val defaults = defaultSizePresets()[key] ?: presets
+    var editing by remember { mutableStateOf<Int?>(null) }
+    val selectedIndex = presets.indices.filter { presets[it] > 0f }.minByOrNull { abs(presets[it] - current) }
     presets.forEachIndexed { index, preset ->
-        val selected = index == selectedIndex
-        Box(
-            modifier = Modifier
-                .size(sz(30, 26))
-                .clip(CircleShape)
-                .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                .clickable { onSelect(preset) },
-            contentAlignment = Alignment.Center
-        ) {
+        if (preset > 0f) {
+            val selected = index == selectedIndex
             Box(
-                Modifier
-                    .size(diameters[index.coerceAtMost(diameters.lastIndex)])
+                modifier = Modifier
+                    .size(sz(30, 26))
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.onSurface)
-            )
+                    .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                    .combinedClickable(
+                        onClick = { onSelect(preset) },
+                        onLongClick = { editing = index }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    Modifier
+                        .size(dotDiameter(preset, range))
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.onSurface)
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(sz(30, 26))
+                    .clip(CircleShape)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                    .combinedClickable(
+                        onClick = { editing = index },
+                        onLongClick = { editing = index }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = stringResource(R.string.size_empty_slot),
+                    tint = MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
         }
+    }
+    editing?.let { index ->
+        SizeEditDialog(
+            initial = presets[index].takeIf { it > 0f } ?: current.coerceIn(range.start, range.endInclusive),
+            range = range,
+            onDismiss = { editing = null },
+            onSave = { value ->
+                state.update(key, index, value)
+                onSelect(value)
+                editing = null
+            },
+            onReset = {
+                state.update(key, index, defaults.getOrElse(index) { 0f })
+                editing = null
+            }
+        )
     }
 }
 
@@ -1064,13 +1153,5 @@ internal fun paletteFor(tool: ToolMode): List<Color>? = when (tool) {
     ToolMode.HIGHLIGHTER -> HighlightPalette
     ToolMode.LASER -> listOf(LaserRed, LaserCyan)
     ToolMode.TAPE -> TapePalette
-    else -> null
-}
-
-internal fun sizePresetsFor(tool: ToolMode): List<Float>? = when (tool) {
-    ToolMode.BALLPOINT, ToolMode.FOUNTAIN -> PEN_SIZES
-    ToolMode.HIGHLIGHTER -> HIGHLIGHT_SIZES
-    ToolMode.ERASER -> ERASER_SIZES
-    ToolMode.TEXT -> TEXT_SIZE_PRESETS
     else -> null
 }

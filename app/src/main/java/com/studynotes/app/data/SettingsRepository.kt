@@ -8,9 +8,11 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import com.studynotes.app.data.model.QuickSlot
 import com.studynotes.app.data.model.ToolbarEdge
 import com.studynotes.app.data.model.defaultQuickSlots
+import com.studynotes.app.data.model.defaultSizePresets
 import com.studynotes.app.data.model.ViewMode
 import com.studynotes.app.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
@@ -33,6 +35,7 @@ class SettingsRepository(context: Context) {
         val QUICK_Y = floatPreferencesKey("quick_y")
         val QUICK_VISIBLE = booleanPreferencesKey("quick_visible")
         val SHOW_TABS = booleanPreferencesKey("show_file_tabs")
+        val SIZE_PRESETS = stringPreferencesKey("size_presets")
         val OPEN_TABS = stringPreferencesKey("open_tabs")
     }
 
@@ -72,6 +75,32 @@ class SettingsRepository(context: Context) {
 
     /** Documents shown as tabs in the reader, oldest first. */
     val openTabs: Flow<List<Long>> = data.map { prefs -> parseTabs(prefs[Keys.OPEN_TABS]) }.distinctUntilChanged()
+
+    val sizePresets: Flow<Map<String, List<Float>>> = data.map { prefs ->
+        parseSizePresets(prefs[Keys.SIZE_PRESETS])
+    }.distinctUntilChanged()
+
+    suspend fun setSizePreset(key: String, index: Int, value: Float) {
+        store.edit { prefs ->
+            val all = parseSizePresets(prefs[Keys.SIZE_PRESETS]).toMutableMap()
+            val slots = (all[key] ?: return@edit).toMutableList()
+            if (index !in slots.indices) return@edit
+            slots[index] = value
+            all[key] = slots
+            prefs[Keys.SIZE_PRESETS] = gson.toJson(all)
+        }
+    }
+
+    private fun parseSizePresets(json: String?): Map<String, List<Float>> {
+        val defaults = defaultSizePresets()
+        if (json == null) return defaults
+        val type = object : TypeToken<Map<String, List<Double>>>() {}.type
+        val parsed: Map<String, List<Double>> = runCatching { gson.fromJson<Map<String, List<Double>>>(json, type) }
+            .getOrNull() ?: return defaults
+        return defaults.mapValues { (key, fallback) ->
+            parsed[key]?.takeIf { it.size == fallback.size }?.map { it.toFloat() } ?: fallback
+        }
+    }
 
     suspend fun setShowFileTabs(show: Boolean) {
         store.edit { it[Keys.SHOW_TABS] = show }

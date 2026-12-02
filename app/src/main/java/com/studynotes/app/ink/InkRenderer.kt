@@ -131,7 +131,7 @@ class InkRenderer {
         if (layoutCache.size > 400) layoutCache.clear()
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
         paint.textSize = max(4f, t.size * pageW / 1000f)
-        paint.color = t.colorArgb or (0xFF shl 24)
+        paint.color = if (Color.alpha(t.colorArgb) == 0) t.colorArgb or (0xFF shl 24) else t.colorArgb
         val text = t.text
         val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, widthPx)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
@@ -142,8 +142,35 @@ class InkRenderer {
         return layout
     }
 
-    fun drawHighlighters(canvas: Canvas, strokes: List<StrokeData>, pageW: Float, pageH: Float) {
-        for (s in strokes) if (s.tool == PenType.HIGHLIGHTER) drawStroke(canvas, s, pageW, pageH, true)
+    /**
+     * Highlighter strokes of the same color are drawn opaque into one layer that is blended once, so
+     * overlapping strokes never get darker, no matter how many times you go over the same spot.
+     * [live] is the stroke being drawn right now (not cached).
+     */
+    fun drawHighlighters(
+        canvas: Canvas,
+        strokes: List<StrokeData>,
+        pageW: Float,
+        pageH: Float,
+        live: StrokeData? = null
+    ) {
+        var any = live != null
+        if (!any) for (s in strokes) if (s.tool == PenType.HIGHLIGHTER) { any = true; break }
+        if (!any) return
+        val groups = LinkedHashMap<Int, ArrayList<StrokeData>>()
+        for (s in strokes) if (s.tool == PenType.HIGHLIGHTER) groups.getOrPut(s.colorArgb) { ArrayList() }.add(s)
+        if (live != null) groups.getOrPut(live.colorArgb) { ArrayList() }.add(live)
+        for ((color, group) in groups) {
+            val saved = canvas.saveLayerAlpha(0f, 0f, pageW, pageH, highlightAlpha(color))
+            val opaque = color or (0xFF shl 24)
+            for (s in group) drawStroke(canvas, s, pageW, pageH, s !== live, opaque)
+            canvas.restoreToCount(saved)
+        }
+    }
+
+    private fun highlightAlpha(color: Int): Int {
+        val a = Color.alpha(color)
+        return if (a >= 255) HIGHLIGHT_ALPHA else a.coerceAtLeast(16)
     }
 
     fun drawPens(canvas: Canvas, strokes: List<StrokeData>, pageW: Float, pageH: Float) {
@@ -202,7 +229,14 @@ class InkRenderer {
         canvas.restore()
     }
 
-    private fun drawStroke(canvas: Canvas, s: StrokeData, pageW: Float, pageH: Float, useCache: Boolean) {
+    private fun drawStroke(
+        canvas: Canvas,
+        s: StrokeData,
+        pageW: Float,
+        pageH: Float,
+        useCache: Boolean,
+        colorOverride: Int? = null
+    ) {
         if (s.points.isEmpty()) return
         val built = if (useCache) {
             if (cache.size > MAX_CACHE) cache.clear()
@@ -210,11 +244,15 @@ class InkRenderer {
         } else {
             build(s, pageW, pageH)
         }
-        val color = colorFor(s)
+        val color = colorOverride ?: colorFor(s)
         if (built.filled) {
-            fillPaint.color = color
+            // A translucent fountain stroke is two shapes (body and round ends); blend them as one.
+            val layered = colorOverride == null && built.extra != null && Color.alpha(color) < 255
+            val saved = if (layered) canvas.saveLayerAlpha(0f, 0f, pageW, pageH, Color.alpha(color)) else -1
+            fillPaint.color = if (layered) color or (0xFF shl 24) else color
             canvas.drawPath(built.path, fillPaint)
             built.extra?.let { canvas.drawPath(it, fillPaint) }
+            if (layered) canvas.restoreToCount(saved)
         } else {
             strokePaint.color = color
             strokePaint.strokeWidth = max(0.5f, s.width * pageW / 1000f)
@@ -223,9 +261,9 @@ class InkRenderer {
         }
     }
 
+    /** Pen color including the opacity the user picked (fully transparent is treated as opaque). */
     private fun colorFor(s: StrokeData): Int =
-        if (s.tool == PenType.HIGHLIGHTER) (HIGHLIGHT_ALPHA shl 24) or (s.colorArgb and 0x00FFFFFF)
-        else s.colorArgb or (0xFF shl 24)
+        if (Color.alpha(s.colorArgb) == 0) s.colorArgb or (0xFF shl 24) else s.colorArgb
 
     private fun build(s: StrokeData, pageW: Float, pageH: Float): Built {
         val unit = pageW / 1000f
