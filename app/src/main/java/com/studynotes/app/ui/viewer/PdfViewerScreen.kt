@@ -101,8 +101,10 @@ import com.studynotes.app.data.model.withSlot
 import com.studynotes.app.data.model.ToolMode
 import com.studynotes.app.data.model.ToolbarEdge
 import com.studynotes.app.pdf.PdfPageSource
+import com.studynotes.app.pdf.PdfSourceCache
 import com.studynotes.app.ui.components.GlassSurface
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.max
@@ -114,6 +116,8 @@ private data class TextEditorState(
     val x: Float,
     val y: Float
 )
+
+private var openViewers = 0
 
 @Composable
 fun PdfViewerScreen(
@@ -207,6 +211,7 @@ fun PdfViewerScreen(
         val controller = window?.let { WindowCompat.getInsetsController(it, hostView) }
         val previousBehavior = controller?.systemBarsBehavior
         controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        openViewers++
         controller?.hide(WindowInsetsCompat.Type.systemBars())
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (window != null && Build.VERSION.SDK_INT >= 28) {
@@ -215,12 +220,16 @@ fun PdfViewerScreen(
             }
         }
         onDispose {
-            controller?.show(WindowInsetsCompat.Type.systemBars())
-            if (previousBehavior != null) controller.systemBarsBehavior = previousBehavior
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            if (window != null && Build.VERSION.SDK_INT >= 28) {
-                window.attributes = window.attributes.also {
-                    it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            openViewers--
+            if (openViewers <= 0) {
+                openViewers = 0
+                controller?.show(WindowInsetsCompat.Type.systemBars())
+                if (previousBehavior != null) controller.systemBarsBehavior = previousBehavior
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                if (window != null && Build.VERSION.SDK_INT >= 28) {
+                    window.attributes = window.attributes.also {
+                        it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                    }
                 }
             }
         }
@@ -263,22 +272,17 @@ fun PdfViewerScreen(
         initialPage = viewModel.resolveInitialPage()
         currentPage = initialPage
         activePage = initialPage
-        val newSource = PdfPageSource(context.applicationContext, Uri.parse(uriString))
-        try {
-            if (newSource.open()) {
-                source = newSource
-            } else {
-                newSource.close()
-                openFailed = true
-            }
-        } catch (e: CancellationException) {
-            newSource.close()
-            throw e
-        }
+        val s = PdfSourceCache.openIfNeeded(context, documentId, uriString)
+        if (s != null) source = s else openFailed = true
     }
-    DisposableEffect(source) {
-        val current = source
-        onDispose { current?.close() }
+    LaunchedEffect(openTabIds, source) {
+        if (source == null) return@LaunchedEffect
+        for (id in openTabIds) {
+            if (id == documentId || PdfSourceCache.get(id) != null) continue
+            val uri = repository.getDocument(id)?.uriString ?: continue
+            PdfSourceCache.openIfNeeded(context, id, uri)
+            delay(300)
+        }
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.flush() }
@@ -475,6 +479,7 @@ fun PdfViewerScreen(
                             val ids = openTabIds
                             val index = ids.indexOf(id)
                             settings.removeOpenTab(id)
+                            PdfSourceCache.remove(id)
                             if (id == documentId) {
                                 val remaining = ids.filter { it != id }
                                 val next = remaining.getOrNull(index.coerceIn(0, max(0, remaining.size - 1)))
