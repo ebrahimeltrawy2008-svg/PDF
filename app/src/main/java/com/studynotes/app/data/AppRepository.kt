@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import com.studynotes.app.data.local.AppDatabase
 import com.studynotes.app.data.local.entity.DefaultFolderColor
@@ -15,10 +16,13 @@ import com.studynotes.app.data.model.PageAnnotations
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
 
 class AppRepository(context: Context, db: AppDatabase) {
 
-    private val resolver: ContentResolver = context.applicationContext.contentResolver
+    private val appContext: Context = context.applicationContext
+    private val resolver: ContentResolver = appContext.contentResolver
     private val folderDao = db.folderDao()
     private val documentDao = db.documentDao()
     private val annotationDao = db.pageAnnotationDao()
@@ -74,6 +78,7 @@ class AppRepository(context: Context, db: AppDatabase) {
         folderDao.delete(id)
         doomedDocs.forEach { com.studynotes.app.pdf.PdfSourceCache.remove(it.id) }
         releaseUnusedPermissions(doomedUris)
+        deleteLocalCopies(doomedUris)
     }
 
     // ---------- Documents ----------
@@ -114,6 +119,54 @@ class AppRepository(context: Context, db: AppDatabase) {
         }
     }
 
+    /**
+     * Opens a PDF handed over by another app ("Open with"). That grant is temporary, so the file is
+     * copied into the app's own storage first; the library entry then keeps working after a restart.
+     * Opening the same file again reuses the existing entry.
+     */
+    suspend fun importExternalPdf(uri: Uri): Result<DocumentEntity> = withContext(Dispatchers.IO) {
+        runCatching {
+            documentDao.getAll().firstOrNull { it.uriString == uri.toString() }?.let { return@runCatching it }
+
+            val dir = File(appContext.filesDir, "opened").apply { mkdirs() }
+            val target = File(dir, "${System.currentTimeMillis()}-${UUID.randomUUID()}.pdf")
+            try {
+                val input = resolver.openInputStream(uri) ?: throw IllegalStateException("Unable to open PDF")
+                input.use { src -> target.outputStream().use { out -> src.copyTo(out) } }
+                val pageCount = ParcelFileDescriptor.open(target, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                    PdfRenderer(pfd).use { renderer -> renderer.pageCount }
+                }
+                if (pageCount <= 0) throw IllegalStateException("PDF has no pages")
+
+                val rawName = queryDisplayName(uri) ?: uri.lastPathSegment ?: "Untitled"
+                val title = rawName.removeSuffix(".pdf").removeSuffix(".PDF").ifBlank { "Untitled" }
+                val document = DocumentEntity(
+                    folderId = null,
+                    title = title,
+                    uriString = Uri.fromFile(target).toString(),
+                    fileSizeBytes = target.length(),
+                    pageCount = pageCount
+                )
+                val id = documentDao.insert(document)
+                document.copy(id = id)
+            } catch (e: Exception) {
+                target.delete()
+                throw e
+            }
+        }
+    }
+
+    private fun deleteLocalCopies(uris: List<String>) {
+        val dir = File(appContext.filesDir, "opened")
+        uris.forEach { s ->
+            val uri = Uri.parse(s)
+            if (uri.scheme == "file") {
+                val f = File(uri.path ?: return@forEach)
+                if (f.parentFile == dir) f.delete()
+            }
+        }
+    }
+
     suspend fun renameDocument(id: Long, title: String) {
         documentDao.rename(id, title.trim())
     }
@@ -133,6 +186,7 @@ class AppRepository(context: Context, db: AppDatabase) {
         documentDao.delete(id)
         com.studynotes.app.pdf.PdfSourceCache.remove(id)
         releaseUnusedPermissions(listOf(doc.uriString))
+        deleteLocalCopies(listOf(doc.uriString))
     }
 
     // ---------- Annotations ----------
