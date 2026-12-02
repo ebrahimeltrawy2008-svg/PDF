@@ -53,7 +53,8 @@ class MainActivity : ComponentActivity() {
      * Share sheet (ACTION_SEND, file in EXTRA_STREAM).
      */
     private fun handleIncomingIntent(intent: Intent?) {
-        val uri: Uri? = when (intent?.action) {
+        if (intent == null) return
+        val uri: Uri = when (intent.action) {
             Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
