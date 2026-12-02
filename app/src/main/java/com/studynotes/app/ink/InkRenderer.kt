@@ -23,7 +23,7 @@ import kotlin.math.min
 
 /**
  * Draws ink and study tapes. Used by the on-screen view and by the PDF exporter, so everything here
- * sticks to plain Canvas calls (no blend modes or mask filters) that PdfDocument canvases support.
+ * sticks to Canvas calls that PdfDocument canvases support (highlighters use a multiply layer).
  * Stroke coordinates are normalized; [pageW] x [pageH] is the drawing surface in canvas units.
  */
 class InkRenderer {
@@ -42,6 +42,10 @@ class InkRenderer {
     }
     private val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val rect = RectF()
+    /** Multiply blend: the highlight color darkens the page under it, so black text stays black. */
+    private val layerPaint = Paint().apply {
+        xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.MULTIPLY)
+    }
     private val layoutCache = HashMap<String, StaticLayout>()
     private val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val textOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -161,7 +165,8 @@ class InkRenderer {
         for (s in strokes) if (s.tool == PenType.HIGHLIGHTER) groups.getOrPut(s.colorArgb) { ArrayList() }.add(s)
         if (live != null) groups.getOrPut(live.colorArgb) { ArrayList() }.add(live)
         for ((color, group) in groups) {
-            val saved = canvas.saveLayerAlpha(0f, 0f, pageW, pageH, highlightAlpha(color))
+            layerPaint.alpha = highlightAlpha(color)
+            val saved = canvas.saveLayer(0f, 0f, pageW, pageH, layerPaint)
             val opaque = color or (0xFF shl 24)
             for (s in group) drawStroke(canvas, s, pageW, pageH, s !== live, opaque)
             canvas.restoreToCount(saved)
@@ -256,7 +261,7 @@ class InkRenderer {
         } else {
             strokePaint.color = color
             strokePaint.strokeWidth = max(0.5f, s.width * pageW / 1000f)
-            strokePaint.strokeCap = if (s.tool == PenType.HIGHLIGHTER) Paint.Cap.BUTT else Paint.Cap.ROUND
+            strokePaint.strokeCap = Paint.Cap.ROUND
             canvas.drawPath(built.path, strokePaint)
         }
     }
@@ -389,7 +394,7 @@ class InkRenderer {
 
     private companion object {
         const val MIN_DIST = 0.35f
-        const val HIGHLIGHT_ALPHA = 0x66
+        const val HIGHLIGHT_ALPHA = 0xB4
         const val MAX_CACHE = 4000
     }
 }
