@@ -21,6 +21,7 @@ fun DrawingCanvas(
     initialPage: Int,
     pages: Map<Int, PageEditState>,
     toolState: ToolState,
+    allowZoomOut: Boolean = false,
     revealedTapeIds: Set<String>,
     backgroundColor: Int,
     pageTint: Int,
@@ -96,6 +97,7 @@ fun DrawingCanvas(
         update = { view ->
             view.listener = listener
             view.setColors(backgroundColor, pageTint)
+            view.setAllowZoomOut(allowZoomOut)
             view.setToolState(toolState)
             view.setRevealedTapes(revealedTapeIds)
             view.setPages(pages)

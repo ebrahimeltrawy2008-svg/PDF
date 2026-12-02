@@ -173,6 +173,8 @@ class DocumentView @JvmOverloads constructor(
     private val viewH: Float get() = viewB - viewT
 
     private var zoom = 1f
+    /** Lowest zoom allowed. 1 = page locked to fit-width; lower when the reader setting allows zooming out. */
+    private var minZoom = 1f
     private var tx = 0f
     private var ty = 0f
 
@@ -329,6 +331,23 @@ class DocumentView @JvmOverloads constructor(
         paperPaint.color = pageTint
         bitmapPaint.colorFilter = PorterDuffColorFilter(pageTint, PorterDuff.Mode.MULTIPLY)
         invalidate()
+    }
+
+    fun setAllowZoomOut(allow: Boolean) {
+        val newMin = if (allow) ZOOMED_OUT_MIN else MIN_ZOOM
+        if (newMin == minZoom) return
+        minZoom = newMin
+        clampTransform()
+        invalidate()
+        scheduleDetail()
+    }
+
+    /** True when the point is on the empty background beside or below/above the pages (only possible when zoomed out). */
+    private fun isInEmptyMargin(x: Float, y: Float): Boolean {
+        if (minZoom >= 1f || zoom >= 1f) return false
+        val pageLeft = tx + pagePad * zoom
+        val pageRight = tx + (pagePad + pageW) * zoom
+        return x < pageLeft || x > pageRight || y < ty || y > ty + docH * zoom
     }
 
     fun setToolState(state: ToolState) {
@@ -508,10 +527,15 @@ class DocumentView @JvmOverloads constructor(
     }
 
     private fun clampTransform() {
-        zoom = zoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
+        zoom = zoom.coerceIn(minZoom, MAX_ZOOM)
         val contentW = viewW * zoom
         val contentH = docH * zoom
-        tx = if (contentW <= viewW) viewL + (viewW - contentW) / 2f else tx.coerceIn(viewR - contentW, viewL)
+        tx = when {
+            // Zoomed out: the page can be dragged anywhere inside the view.
+            contentW < viewW - 0.5f -> tx.coerceIn(viewL, viewR - contentW)
+            contentW <= viewW -> viewL + (viewW - contentW) / 2f
+            else -> tx.coerceIn(viewR - contentW, viewL)
+        }
         ty = if (contentH <= viewH) viewT else ty.coerceIn(viewB - contentH, viewT)
     }
 
@@ -1000,6 +1024,11 @@ class DocumentView @JvmOverloads constructor(
             moved = false
             return
         }
+        // Empty space beside a zoomed-out page: one finger always moves the page, whatever tool is active.
+        if (isInEmptyMargin(event.getX(0), event.getY(0))) {
+            startScroll(event, 0)
+            return
+        }
         if (canDraw(kind)) startDrawing(event, 0, kind) else startScroll(event, 0)
     }
 
@@ -1206,7 +1235,7 @@ class DocumentView @JvmOverloads constructor(
         if (gSpan > 1f && !toolState.zoomLocked) {
             val docXAtFocus = (gCx - tx) / zoom
             val docYAtFocus = (gCy - ty) / zoom
-            zoom = (zoom * tmpSpan / gSpan).coerceIn(MIN_ZOOM, MAX_ZOOM)
+            zoom = (zoom * tmpSpan / gSpan).coerceIn(minZoom, MAX_ZOOM)
             tx = tmpCx - docXAtFocus * zoom
             ty = tmpCy - docYAtFocus * zoom
         } else {
@@ -1222,8 +1251,8 @@ class DocumentView @JvmOverloads constructor(
         if (hypot(vx, vy) < minFling) return
         val contentW = viewW * zoom
         val contentH = docH * zoom
-        val minX = if (contentW <= viewW) (viewL + (viewW - contentW) / 2f).roundToInt() else (viewR - contentW).roundToInt()
-        val maxX = if (contentW <= viewW) minX else viewL.roundToInt()
+        val minX = if (contentW <= viewW) viewL.roundToInt() else (viewR - contentW).roundToInt()
+        val maxX = if (contentW <= viewW) (viewR - contentW).roundToInt() else viewL.roundToInt()
         val minY = if (contentH <= viewH) viewT.roundToInt() else (viewB - contentH).roundToInt()
         val maxY = viewT.roundToInt()
         scroller.fling(tx.roundToInt(), ty.roundToInt(), vx.roundToInt(), vy.roundToInt(), minX, maxX, minY, maxY)
@@ -2025,6 +2054,7 @@ class DocumentView @JvmOverloads constructor(
     private companion object {
         const val MIN_ZOOM = 1f
         const val MAX_ZOOM = 6f
+        const val ZOOMED_OUT_MIN = 0.4f
         const val STYLUS_GRACE_MS = 1200L
         const val LASER_FADE_MS = 1500L
         const val TAPE_ANIM_MS = 220f
