@@ -65,13 +65,14 @@ class AppRepository(context: Context, db: AppDatabase) {
     suspend fun deleteFolder(id: Long) = withContext(Dispatchers.IO) {
         val folders = folderDao.getAll()
         val doomedFolders = descendantIds(folders, id) + id
-        val doomedUris = documentDao.getAll()
+        val doomedDocs = documentDao.getAll()
             .filter { doc ->
                 val fid = doc.folderId
                 fid != null && fid in doomedFolders
             }
-            .map { it.uriString }
+        val doomedUris = doomedDocs.map { it.uriString }
         folderDao.delete(id)
+        doomedDocs.forEach { com.studynotes.app.pdf.PdfSourceCache.remove(it.id) }
         releaseUnusedPermissions(doomedUris)
     }
 
@@ -130,6 +131,7 @@ class AppRepository(context: Context, db: AppDatabase) {
     suspend fun deleteDocument(id: Long) = withContext(Dispatchers.IO) {
         val doc = documentDao.getById(id) ?: return@withContext
         documentDao.delete(id)
+        com.studynotes.app.pdf.PdfSourceCache.remove(id)
         releaseUnusedPermissions(listOf(doc.uriString))
     }
 
