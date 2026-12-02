@@ -5,8 +5,9 @@ on:
     branches: [ "main", "master" ]
   workflow_dispatch:
 
+# The last step creates a Release, so the token needs write access to the repository contents.
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -63,6 +64,27 @@ jobs:
           name: studynotes-release-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+
+      # The in-app updater reads https://api.github.com/repos/ebrahimeltrawy2008-svg/PDF/releases/latest
+      # and downloads the .apk asset of that release. So every build publishes a Release here.
+      # The tag is "v" + versionName, i.e. v1.0.<run number>, which is exactly what app/build.gradle.kts sets.
+      - name: Publish release on GitHub
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          TAG="v${VERSION_NAME}"
+          APK_PATH="$(ls app/build/outputs/apk/release/*.apk | head -n 1)"
+          if [ -z "$APK_PATH" ]; then
+            echo "::error::No release APK was built"
+            exit 1
+          fi
+          # Re-running the same build number must not fail on an existing tag.
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" "$APK_PATH#StudyNotes-${VERSION_NAME}.apk" \
+            --title "Study Notes ${VERSION_NAME}" \
+            --notes "Automatic build ${GITHUB_RUN_NUMBER} from commit ${GITHUB_SHA}" \
+            --latest
 
       - name: Remove signing key from the runner
         if: always()
