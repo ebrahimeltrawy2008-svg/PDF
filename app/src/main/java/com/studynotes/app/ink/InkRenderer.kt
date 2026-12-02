@@ -6,6 +6,8 @@ import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.text.Layout
 import android.text.StaticLayout
@@ -42,9 +44,15 @@ class InkRenderer {
     }
     private val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val rect = RectF()
-    /** Multiply blend: the highlight color darkens the page under it, so black text stays black. */
+    /**
+     * Multiply blend: the highlight color darkens the page under it, so black text stays black.
+     * PorterDuff MULTIPLY multiplies alpha too (Sa * Da), so a layer that is transparent outside the
+     * strokes also erases the page there and the page turns black. Every highlight layer is filled
+     * with opaque white first (multiplying by white leaves the page untouched), which keeps the layer
+     * opaque so the page survives the blend.
+     */
     private val layerPaint = Paint().apply {
-        xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.MULTIPLY)
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
     }
     private val layoutCache = HashMap<String, StaticLayout>()
     private val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
@@ -165,17 +173,24 @@ class InkRenderer {
         for (s in strokes) if (s.tool == PenType.HIGHLIGHTER) groups.getOrPut(s.colorArgb) { ArrayList() }.add(s)
         if (live != null) groups.getOrPut(live.colorArgb) { ArrayList() }.add(live)
         for ((color, group) in groups) {
-            layerPaint.alpha = highlightAlpha(color)
             val saved = canvas.saveLayer(0f, 0f, pageW, pageH, layerPaint)
-            val opaque = color or (0xFF shl 24)
-            for (s in group) drawStroke(canvas, s, pageW, pageH, s !== live, opaque)
+            // Opaque backdrop so the multiply keeps the page: multiplying by white changes nothing.
+            canvas.drawColor(Color.WHITE)
+            val tint = highlightTint(color)
+            for (s in group) drawStroke(canvas, s, pageW, pageH, s !== live, tint)
             canvas.restoreToCount(saved)
         }
     }
 
-    private fun highlightAlpha(color: Int): Int {
+    /**
+     * The highlight color as an opaque tint. The highlight opacity is mixed into the color instead of
+     * being applied to the layer, because a translucent layer would fade the page under the blend.
+     */
+    private fun highlightTint(color: Int): Int {
         val a = Color.alpha(color)
-        return if (a >= 255) HIGHLIGHT_ALPHA else a.coerceAtLeast(16)
+        val alpha = if (a >= 255) HIGHLIGHT_ALPHA else a.coerceAtLeast(16)
+        val solid = color or (0xFF shl 24)
+        return ColorUtils.blendARGB(Color.WHITE, solid, alpha / 255f)
     }
 
     fun drawPens(canvas: Canvas, strokes: List<StrokeData>, pageW: Float, pageH: Float) {
