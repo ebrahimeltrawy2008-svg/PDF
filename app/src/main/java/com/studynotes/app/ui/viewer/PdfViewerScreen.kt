@@ -140,6 +140,7 @@ fun PdfViewerScreen(
     val revealed by viewModel.revealedTapeIds.collectAsStateWithLifecycle()
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
     val edge by settings.toolbarEdge.collectAsStateWithLifecycle(initialValue = ToolbarEdge.TOP)
+    val allowZoomOut by settings.allowZoomOut.collectAsStateWithLifecycle(initialValue = false)
 
     var source by remember { mutableStateOf<PdfPageSource?>(null) }
     var openFailed by remember { mutableStateOf(false) }
@@ -360,6 +361,7 @@ fun PdfViewerScreen(
                 initialPage = initialPage,
                 pages = pages,
                 toolState = toolState,
+                allowZoomOut = allowZoomOut,
                 revealedTapeIds = revealed,
                 backgroundColor = canvasBackground,
                 pageTint = pageTint,
