@@ -161,8 +161,8 @@ class PdfPageSource(context: Context, private val uri: Uri) {
 
     private companion object {
         fun cacheBytes(): Int {
-            val budget = Runtime.getRuntime().maxMemory() / 5L
-            return budget.coerceIn(24L * 1024 * 1024, 160L * 1024 * 1024).toInt()
+            val budget = Runtime.getRuntime().maxMemory() / 24L
+            return budget.coerceIn(12L * 1024 * 1024, 32L * 1024 * 1024).toInt()
         }
     }
 }
