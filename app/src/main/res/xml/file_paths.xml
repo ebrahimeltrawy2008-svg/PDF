@@ -1,1 +1,7 @@
-
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- The updater saves the APK in getExternalFilesDir(null)/updates -->
+    <external-files-path name="updates" path="updates/" />
+    <!-- Fallback when the external folder is not available -->
+    <cache-path name="updates_cache" path="updates/" />
+</paths>
