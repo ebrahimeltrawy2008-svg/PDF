@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.Highlight
+import androidx.compose.material.icons.rounded.HorizontalRule
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -797,6 +798,18 @@ private fun ToolOptions(
         ToolMode.HIGHLIGHTER -> {
             ColorDots(HighlightPalette, toolState.highlighterColorArgb, highlighter = true) { argb -> onToolUpdate { it.copy(highlighterColorArgb = argb) } }
             SizeDots("highlighter", 4f..60f, toolState.highlighterWidth) { v -> onToolUpdate { it.copy(highlighterWidth = v) } }
+            MiniToggle(
+                icon = Icons.Rounded.Gesture,
+                description = "Free drawing",
+                selected = !toolState.highlighterStraight,
+                onClick = { onToolUpdate { it.copy(highlighterStraight = false) } }
+            )
+            MiniToggle(
+                icon = Icons.Rounded.HorizontalRule,
+                description = "Straight line",
+                selected = toolState.highlighterStraight,
+                onClick = { onToolUpdate { it.copy(highlighterStraight = true) } }
+            )
         }
         ToolMode.ERASER -> {
             MiniToggle(

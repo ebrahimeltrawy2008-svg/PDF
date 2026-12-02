@@ -683,8 +683,20 @@ class DocumentView @JvmOverloads constructor(
             tool = tool,
             colorArgb = if (highlighter) toolState.highlighterColorArgb else toolState.penColorArgb,
             width = if (highlighter) toolState.highlighterWidth else toolState.penWidth,
-            points = livePoints
+            points = if (highlighter && toolState.highlighterStraight) straightPoints() else livePoints
         )
+    }
+
+    /** First and last touch point only; nearly horizontal lines snap to perfectly horizontal. */
+    private fun straightPoints(): List<StrokePoint> {
+        if (livePoints.size < 2) return livePoints
+        val a = livePoints.first()
+        val b = livePoints.last()
+        val ph = pageHeights.getOrNull(drawPage) ?: return listOf(a, b)
+        val dx = abs(b.x - a.x) * pageW
+        val dy = abs(b.y - a.y) * ph
+        val endY = if (dx > 0f && dy < dx * 0.15f) a.y else b.y
+        return listOf(a, b.copy(y = endY))
     }
 
     /**
@@ -1502,7 +1514,7 @@ class DocumentView @JvmOverloads constructor(
         when (activeTool) {
             ToolMode.BALLPOINT, ToolMode.FOUNTAIN, ToolMode.HIGHLIGHTER -> {
                 if (commit && page >= 0 && livePoints.isNotEmpty()) {
-                    val stroke = liveStroke().copy(points = ArrayList(livePoints))
+                    val stroke = liveStroke().let { it.copy(points = ArrayList(it.points)) }
                     setPending(Pending(page, pages[page], listOf(stroke), emptyList(), null, null))
                     listener?.onStrokeCommitted(page, stroke)
                 }

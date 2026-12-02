@@ -77,7 +77,7 @@ internal fun ColorShadePopup(
         val a = ((current ushr 24) and 0xFF) / 255f
         when {
             a <= 0f -> 1f
-            highlighter && a >= 0.99f -> 0x66 / 255f
+            highlighter && a >= 0.99f -> 0xB4 / 255f
             else -> a
         }
     }
