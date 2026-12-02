@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -24,8 +25,16 @@ object Routes {
 }
 
 @Composable
-fun AppNavigation() {
+fun AppNavigation(
+    openDocumentId: Long? = null,
+    onOpenDocumentHandled: () -> Unit = {}
+) {
     val navController = rememberNavController()
+    LaunchedEffect(openDocumentId) {
+        val id = openDocumentId ?: return@LaunchedEffect
+        navController.navigate(Routes.viewer(id)) { popUpTo(Routes.HOME) }
+        onOpenDocumentHandled()
+    }
     NavHost(
         navController = navController,
         startDestination = Routes.HOME,
