@@ -103,11 +103,11 @@ val InkPalette: List<Color> = listOf(
 )
 
 // Highlighter swatches
-val HighlightYellow = Color(0xFFFFEB3B)
-val HighlightGreen = Color(0xFF69F0AE)
-val HighlightPink = Color(0xFFFF80AB)
-val HighlightBlue = Color(0xFF80D8FF)
-val HighlightOrange = Color(0xFFFFAB40)
+val HighlightYellow = Color(0xFFFFFF00)
+val HighlightGreen = Color(0xFF00FF66)
+val HighlightPink = Color(0xFFFF4DA6)
+val HighlightBlue = Color(0xFF00CFFF)
+val HighlightOrange = Color(0xFFFF9100)
 
 val HighlightPalette: List<Color> = listOf(
     HighlightYellow, HighlightGreen, HighlightPink, HighlightBlue, HighlightOrange
