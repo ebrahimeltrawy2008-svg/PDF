@@ -47,6 +47,13 @@
                 <data android:mimeType="application/pdf" />
             </intent-filter>
 
+            <!-- Shows the app in the Share sheet when another app shares a PDF. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+
             <!-- Some file managers send a PDF with a generic type; match by the .pdf name instead. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
