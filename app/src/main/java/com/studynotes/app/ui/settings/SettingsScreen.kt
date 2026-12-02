@@ -104,6 +104,9 @@ fun SettingsScreen(onBack: () -> Unit) {
                 checked = showQuick,
                 onCheckedChange = { scope.launch { settings.setQuickBarVisible(it) } }
             )
+
+            // Updater: installed version, "check for update", download and install.
+            UpdateSection()
         }
     }
 }
