@@ -762,8 +762,8 @@ private fun ToolIconButton(icon: ImageVector, description: String, selected: Boo
 internal fun toolIcon(mode: ToolMode): ImageVector = when (mode) {
     ToolMode.BALLPOINT -> Icons.Rounded.Edit
     ToolMode.FOUNTAIN -> Icons.Rounded.Brush
-    ToolMode.HIGHLIGHTER -> Icons.Rounded.Highlight
-    ToolMode.ERASER -> Icons.Rounded.AutoFixNormal
+    ToolMode.HIGHLIGHTER -> MarkerIcon
+    ToolMode.ERASER -> EraserIcon
     ToolMode.LASER -> Icons.Rounded.RadioButtonChecked
     ToolMode.TAPE -> Icons.Rounded.CropSquare
     ToolMode.TEXT -> Icons.Rounded.TextFields
