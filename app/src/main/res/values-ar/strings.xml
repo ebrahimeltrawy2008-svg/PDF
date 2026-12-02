@@ -109,6 +109,8 @@
     <string name="quick_customize_hint">اضغط مطولًا على أداة سريعة لتغييرها</string>
     <string name="quick_use_current">استخدام الأداة الحالية</string>
     <string name="quick_drag">نقل الأدوات السريعة</string>
+    <string name="quick_add_tool">إضافة أداة سريعة</string>
+    <string name="recent_colors">آخر الألوان</string>
     <string name="settings">الإعدادات</string>
     <string name="settings_appearance">المظهر</string>
     <string name="settings_reader">القارئ</string>
@@ -116,7 +118,7 @@
     <string name="settings_zoom_out_desc">لو مقفول تفضل الصفحة بعرض الشاشة كامل. لو شغال تقدر تصغّر أكتر، وتحرّك الصفحة بإصبع واحد من المساحة الفاضية جنبها حتى لو أداة شغالة</string>
     <string name="settings_file_tabs">علامات تبويب الملفات</string>
     <string name="settings_file_tabs_desc">اعرض ملفاتك الأخيرة كعلامات تبويب أعلى الصفحة</string>
-    <string name="settings_quick_tools_desc">اعرض الشريط العائم الذي يحتوي على خمس أدوات سريعة</string>
+    <string name="settings_quick_tools_desc">اعرض الشريط العائم الذي يحتوي على أدواتك السريعة</string>
     <string name="file_tabs">علامات تبويب الملفات</string>
     <string name="close_tab">إغلاق التبويب</string>
     <string name="opacity">الشفافية</string>

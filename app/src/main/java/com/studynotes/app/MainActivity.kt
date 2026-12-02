@@ -17,11 +17,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.studynotes.app.data.model.defaultPalettes
 import com.studynotes.app.data.model.defaultSizePresets
 import com.studynotes.app.ui.AppNavigation
 import com.studynotes.app.ui.theme.StudyNotesTheme
 import com.studynotes.app.ui.theme.ThemeMode
+import com.studynotes.app.ui.viewer.LocalPalettes
+import com.studynotes.app.ui.viewer.LocalRecentColors
 import com.studynotes.app.ui.viewer.LocalSizePresets
+import com.studynotes.app.ui.viewer.PaletteState
+import com.studynotes.app.ui.viewer.RecentColorsState
 import com.studynotes.app.ui.viewer.SizePresetsState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -69,10 +74,22 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themeMode by app.settings.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
             val sizePresets by app.settings.sizePresets.collectAsStateWithLifecycle(initialValue = defaultSizePresets())
+            val palettes by app.settings.paletteOverrides.collectAsStateWithLifecycle(initialValue = defaultPalettes())
+            val recentColors by app.settings.recentColors.collectAsStateWithLifecycle(initialValue = emptyList())
             val scope = rememberCoroutineScope()
             val presetsState = remember(sizePresets) {
                 SizePresetsState(sizePresets) { key, index, value ->
                     scope.launch { app.settings.setSizePreset(key, index, value) }
+                }
+            }
+            val paletteState = remember(palettes) {
+                PaletteState(palettes) { key, index, argb ->
+                    scope.launch { app.settings.setPaletteColor(key, index, argb) }
+                }
+            }
+            val recentState = remember(recentColors) {
+                RecentColorsState(recentColors) { argb ->
+                    scope.launch { app.settings.addRecentColor(argb) }
                 }
             }
             StudyNotesTheme(themeMode = themeMode) {
@@ -80,7 +97,11 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    CompositionLocalProvider(LocalSizePresets provides presetsState) {
+                    CompositionLocalProvider(
+                            LocalSizePresets provides presetsState,
+                            LocalPalettes provides paletteState,
+                            LocalRecentColors provides recentState
+                        ) {
                         AppNavigation(
                             openDocumentId = pendingDocumentId,
                             onOpenDocumentHandled = { pendingDocumentId = null }

@@ -91,7 +91,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.input.pointer.pointerInput
@@ -110,11 +109,6 @@ import com.studynotes.app.data.model.ToolMode
 import com.studynotes.app.data.model.ToolState
 import com.studynotes.app.data.model.ToolbarEdge
 import com.studynotes.app.ui.components.GlassSurface
-import com.studynotes.app.ui.theme.HighlightPalette
-import com.studynotes.app.ui.theme.InkPalette
-import com.studynotes.app.ui.theme.LaserCyan
-import com.studynotes.app.ui.theme.LaserRed
-import com.studynotes.app.ui.theme.TapePalette
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -792,11 +786,11 @@ private fun ToolOptions(
 ) {
     when (toolState.mode) {
         ToolMode.BALLPOINT, ToolMode.FOUNTAIN -> {
-            ColorDots(InkPalette, toolState.penColorArgb) { argb -> onToolUpdate { it.copy(penColorArgb = argb) } }
+            ColorDots("ink", toolState.penColorArgb) { argb -> onToolUpdate { it.copy(penColorArgb = argb) } }
             SizeDots("pen", 1f..24f, toolState.penWidth) { v -> onToolUpdate { it.copy(penWidth = v) } }
         }
         ToolMode.HIGHLIGHTER -> {
-            ColorDots(HighlightPalette, toolState.highlighterColorArgb, highlighter = true) { argb -> onToolUpdate { it.copy(highlighterColorArgb = argb) } }
+            ColorDots("highlight", toolState.highlighterColorArgb, highlighter = true) { argb -> onToolUpdate { it.copy(highlighterColorArgb = argb) } }
             SizeDots("highlighter", 4f..60f, toolState.highlighterWidth) { v -> onToolUpdate { it.copy(highlighterWidth = v) } }
             MiniToggle(
                 icon = Icons.Rounded.Gesture,
@@ -827,10 +821,10 @@ private fun ToolOptions(
             SizeDots("eraser", 6f..160f, toolState.eraserWidth) { v -> onToolUpdate { it.copy(eraserWidth = v) } }
         }
         ToolMode.LASER -> {
-            ColorDots(listOf(LaserRed, LaserCyan), toolState.laserColorArgb, opacity = false) { argb -> onToolUpdate { it.copy(laserColorArgb = argb) } }
+            ColorDots("laser", toolState.laserColorArgb, opacity = false) { argb -> onToolUpdate { it.copy(laserColorArgb = argb) } }
         }
         ToolMode.TAPE -> {
-            ColorDots(TapePalette, toolState.tapeColorArgb, opacity = false) { argb -> onToolUpdate { it.copy(tapeColorArgb = argb) } }
+            ColorDots("tape", toolState.tapeColorArgb, opacity = false) { argb -> onToolUpdate { it.copy(tapeColorArgb = argb) } }
             MiniToggle(
                 icon = Icons.Rounded.Texture,
                 description = stringResource(R.string.tape_striped),
@@ -839,7 +833,7 @@ private fun ToolOptions(
             )
         }
         ToolMode.TEXT -> {
-            ColorDots(InkPalette, toolState.textColorArgb) { argb -> onToolUpdate { it.copy(textColorArgb = argb) } }
+            ColorDots("ink", toolState.textColorArgb) { argb -> onToolUpdate { it.copy(textColorArgb = argb) } }
             SizeDots("text", 8f..120f, toolState.textSize) { v -> onToolUpdate { it.copy(textSize = v) } }
             FontStepper(toolState.textSize) { v -> onToolUpdate { it.copy(textSize = v) } }
         }
@@ -904,24 +898,27 @@ private fun MiniToggle(icon: ImageVector, description: String, selected: Boolean
 }
 
 /**
- * Color choices. Tap to use a color; press and hold one to open more shades and the opacity slider.
- * A color picked from the shades that is not in the palette shows up as an extra, selected dot.
+ * Color choices from a named palette. Tap to use a color; press and hold one to open the full
+ * palette, where the picked color replaces that dot. A selected color that is not in the palette
+ * shows up as an extra dot.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ColorDots(
-    colors: List<Color>,
+    paletteKey: String,
     selectedArgb: Int,
     opacity: Boolean = true,
     highlighter: Boolean = false,
     onSelect: (Int) -> Unit
 ) {
-    var shadesBase by remember { mutableStateOf<Int?>(null) }
+    var editingIndex by remember { mutableStateOf<Int?>(null) }
     val selectedRgb = selectedArgb and 0xFFFFFF
-    val palette = colors.map { it.toArgb() }
+    val paletteState = LocalPalettes.current
+    val recentState = LocalRecentColors.current
+    val palette = paletteState.values[paletteKey] ?: emptyList()
     val dots = if (palette.any { (it and 0xFFFFFF) == selectedRgb }) palette else palette + (selectedArgb or (0xFF shl 24))
     val keepAlpha = ((selectedArgb ushr 24) and 0xFF).let { if (it == 0) 255 else it }
-    dots.forEach { argb ->
+    dots.forEachIndexed { index, argb ->
         val selected = (argb and 0xFFFFFF) == selectedRgb
         Box(
             modifier = Modifier
@@ -937,18 +934,26 @@ private fun ColorDots(
                     onClick = {
                         onSelect(if (opacity) (keepAlpha shl 24) or (argb and 0xFFFFFF) else argb or (0xFF shl 24))
                     },
-                    onLongClick = { shadesBase = argb }
+                    onLongClick = { editingIndex = index }
                 )
         )
     }
-    shadesBase?.let { base ->
+    editingIndex?.let { index ->
+        val baseRgb = dots.getOrNull(index)?.and(0xFFFFFF)
         ColorShadePopup(
-            base = base,
+            base = dots.getOrNull(index) ?: selectedArgb,
             current = selectedArgb,
             opacity = opacity,
             highlighter = highlighter,
-            onDismiss = { shadesBase = null },
-            onPick = onSelect
+            onDismiss = { editingIndex = null },
+            onPick = { argb ->
+                onSelect(argb)
+                if (baseRgb != null && (argb and 0xFFFFFF) != baseRgb && index < palette.size) {
+                    // A different color from the full palette replaces this dot.
+                    paletteState.update(paletteKey, index, argb or (0xFF shl 24))
+                    recentState.add(argb)
+                }
+            }
         )
     }
 }
@@ -1126,7 +1131,7 @@ fun TextEditDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ColorDots(InkPalette, color) { color = it }
+                    ColorDots("ink", color) { color = it }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -1159,12 +1164,4 @@ fun TextEditDialog(
             }
         }
     )
-}
-
-internal fun paletteFor(tool: ToolMode): List<Color>? = when (tool) {
-    ToolMode.BALLPOINT, ToolMode.FOUNTAIN, ToolMode.TEXT -> InkPalette
-    ToolMode.HIGHLIGHTER -> HighlightPalette
-    ToolMode.LASER -> listOf(LaserRed, LaserCyan)
-    ToolMode.TAPE -> TapePalette
-    else -> null
 }

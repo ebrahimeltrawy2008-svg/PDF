@@ -12,6 +12,8 @@ import com.google.gson.reflect.TypeToken
 import com.studynotes.app.data.model.QuickSlot
 import com.studynotes.app.data.model.ToolbarEdge
 import com.studynotes.app.data.model.defaultQuickSlots
+import com.studynotes.app.data.model.defaultPalettes
+import com.studynotes.app.data.model.MAX_QUICK_SLOTS
 import com.studynotes.app.data.model.defaultSizePresets
 import com.studynotes.app.data.model.ViewMode
 import com.studynotes.app.ui.theme.ThemeMode
@@ -36,6 +38,8 @@ class SettingsRepository(context: Context) {
         val QUICK_VISIBLE = booleanPreferencesKey("quick_visible")
         val SHOW_TABS = booleanPreferencesKey("show_file_tabs")
         val SIZE_PRESETS = stringPreferencesKey("size_presets")
+        val PALETTE_OVERRIDES = stringPreferencesKey("palette_overrides")
+        val RECENT_COLORS = stringPreferencesKey("recent_colors")
         val OPEN_TABS = stringPreferencesKey("open_tabs")
         val ALLOW_ZOOM_OUT = booleanPreferencesKey("allow_zoom_out")
     }
@@ -62,7 +66,7 @@ class SettingsRepository(context: Context) {
         val parsed = prefs[Keys.QUICK_SLOTS]?.let { json ->
             runCatching { gson.fromJson(json, Array<QuickSlot>::class.java)?.toList() }.getOrNull()
         }
-        if (parsed != null && parsed.size == 5) parsed else defaultQuickSlots()
+        if (parsed != null && parsed.size in 1..MAX_QUICK_SLOTS) parsed else defaultQuickSlots()
     }.distinctUntilChanged()
 
     /** Position of the quick-tools bar as fractions (0..1) of the free screen area. */
@@ -103,6 +107,52 @@ class SettingsRepository(context: Context) {
             .getOrNull() ?: return defaults
         return defaults.mapValues { (key, fallback) ->
             parsed[key]?.takeIf { it.size == fallback.size }?.map { it.toFloat() } ?: fallback
+        }
+    }
+
+    /** The tool palettes with the user's own colors swapped in, keyed like [defaultPalettes]. */
+    val paletteOverrides: Flow<Map<String, List<Int>>> = data.map { prefs ->
+        parsePaletteOverrides(prefs[Keys.PALETTE_OVERRIDES])
+    }.distinctUntilChanged()
+
+    private fun parsePaletteOverrides(json: String?): Map<String, List<Int>> {
+        val defaults = defaultPalettes()
+        if (json == null) return defaults
+        val type = object : TypeToken<Map<String, List<Long>>>() {}.type
+        val parsed: Map<String, List<Long>> = runCatching { gson.fromJson<Map<String, List<Long>>>(json, type) }
+            .getOrNull() ?: return defaults
+        return defaults.mapValues { (key, fallback) ->
+            parsed[key]?.takeIf { it.size == fallback.size }?.map { it.toInt() } ?: fallback
+        }
+    }
+
+    suspend fun setPaletteColor(key: String, index: Int, argb: Int) {
+        store.edit { prefs ->
+            val all = parsePaletteOverrides(prefs[Keys.PALETTE_OVERRIDES]).toMutableMap()
+            val colors = (all[key] ?: return@edit).toMutableList()
+            if (index !in colors.indices) return@edit
+            colors[index] = argb
+            all[key] = colors
+            prefs[Keys.PALETTE_OVERRIDES] = gson.toJson(all)
+        }
+    }
+
+    /** Last colors picked from the full palette, most recent first, at most ten. */
+    val recentColors: Flow<List<Int>> = data.map { prefs ->
+        parseRecentColors(prefs[Keys.RECENT_COLORS])
+    }.distinctUntilChanged()
+
+    private fun parseRecentColors(raw: String?): List<Int> =
+        raw?.split(',')?.mapNotNull { it.trim().toLongOrNull(16)?.toInt() } ?: emptyList()
+
+    suspend fun addRecentColor(argb: Int) {
+        store.edit { prefs ->
+            val opaque = argb or (0xFF shl 24)
+            val colors = parseRecentColors(prefs[Keys.RECENT_COLORS]).toMutableList()
+            colors.removeAll { (it and 0xFFFFFF) == (opaque and 0xFFFFFF) }
+            colors.add(0, opaque)
+            while (colors.size > MAX_RECENT_COLORS) colors.removeAt(colors.lastIndex)
+            prefs[Keys.RECENT_COLORS] = colors.joinToString(",") { "%08X".format(it) }
         }
     }
 
@@ -171,5 +221,6 @@ class SettingsRepository(context: Context) {
 
     private companion object {
         const val MAX_TABS = 8
+        const val MAX_RECENT_COLORS = 10
     }
 }

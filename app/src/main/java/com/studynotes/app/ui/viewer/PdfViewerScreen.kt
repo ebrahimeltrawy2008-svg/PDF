@@ -95,6 +95,7 @@ import com.studynotes.app.StudyNotesApp
 import com.studynotes.app.data.ImageStore
 import com.studynotes.app.data.model.ImageData
 import com.studynotes.app.data.model.TextData
+import com.studynotes.app.data.model.MAX_QUICK_SLOTS
 import com.studynotes.app.data.model.defaultQuickSlots
 import com.studynotes.app.data.model.toSlot
 import com.studynotes.app.data.model.withSlot
@@ -587,13 +588,20 @@ fun PdfViewerScreen(
                 }
             }
 
-            // Five customizable quick tools, draggable anywhere.
-            if (toolState.quickBarVisible && !toolState.studyMode && quickSlots.size == 5) {
+            // Customizable quick tools, draggable anywhere.
+            if (toolState.quickBarVisible && !toolState.studyMode && quickSlots.isNotEmpty()) {
                 QuickToolsBar(
                     slots = quickSlots,
                     toolState = toolState,
                     onSlotClick = { index -> viewModel.updateTool { it.withSlot(quickSlots[index]) } },
                     onSlotLongClick = { index -> editingSlot = index },
+                    onAddSlot = {
+                        if (quickSlots.size < MAX_QUICK_SLOTS) {
+                            val list = quickSlots + toolState.toSlot()
+                            scope.launch { settings.setQuickSlots(list) }
+                            editingSlot = list.lastIndex
+                        }
+                    },
                     onDrag = { delta ->
                         val current = quickOffset ?: Offset.Zero
                         val maxX = max(0, containerSize.width - quickSize.width).toFloat()

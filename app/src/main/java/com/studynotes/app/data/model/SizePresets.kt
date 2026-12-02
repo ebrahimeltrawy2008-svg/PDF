@@ -18,3 +18,18 @@ fun sizePresetKey(tool: ToolMode): String? = when (tool) {
     ToolMode.TEXT -> "text"
     else -> null
 }
+
+/** Size slider range for a tool, or null when the tool has no size. */
+fun sizeRangeFor(tool: ToolMode): ClosedFloatingPointRange<Float>? = when (tool) {
+    ToolMode.BALLPOINT, ToolMode.FOUNTAIN -> 1f..24f
+    ToolMode.HIGHLIGHTER -> 4f..60f
+    ToolMode.ERASER -> 6f..160f
+    ToolMode.TEXT -> 8f..120f
+    else -> null
+}
+
+/** True when the tool's color carries an opacity the user can change. */
+fun hasOpacity(tool: ToolMode): Boolean = when (tool) {
+    ToolMode.BALLPOINT, ToolMode.FOUNTAIN, ToolMode.HIGHLIGHTER, ToolMode.TEXT -> true
+    else -> false
+}

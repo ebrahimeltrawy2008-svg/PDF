@@ -16,11 +16,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,22 +40,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.studynotes.app.R
+import com.studynotes.app.data.model.MAX_QUICK_SLOTS
 import com.studynotes.app.data.model.QuickSlot
 import com.studynotes.app.data.model.ToolMode
 import com.studynotes.app.data.model.ToolState
+import com.studynotes.app.data.model.hasOpacity
 import com.studynotes.app.data.model.matches
-import com.studynotes.app.data.model.sizePresetKey
+import com.studynotes.app.data.model.paletteKeyFor
+import com.studynotes.app.data.model.sizeRangeFor
 import com.studynotes.app.ui.components.GlassSurface
-import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
- * Small floating bar with five quick tools. Tap one to switch to its tool, color and size at once,
- * press and hold to change what it does, drag the grip to move the bar anywhere on screen.
+ * Small floating bar with up to nine quick tools. Tap one to switch to its tool, color and size at
+ * once, press and hold to change what it does, drag the grip to move the bar anywhere on screen.
+ * A small plus under the last tool adds another one.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -60,6 +67,7 @@ fun QuickToolsBar(
     toolState: ToolState,
     onSlotClick: (Int) -> Unit,
     onSlotLongClick: (Int) -> Unit,
+    onAddSlot: () -> Unit,
     onDrag: (Offset) -> Unit,
     onDragEnd: () -> Unit,
     modifier: Modifier = Modifier
@@ -100,7 +108,7 @@ fun QuickToolsBar(
             }
             slots.forEachIndexed { index, slot ->
                 val selected = toolState.matches(slot)
-                val colored = paletteFor(slot.tool) != null
+                val colored = paletteKeyFor(slot.tool) != null
                 Box(
                     modifier = Modifier
                         .size(42.dp)
@@ -139,10 +147,31 @@ fun QuickToolsBar(
                     }
                 }
             }
+            if (slots.size < MAX_QUICK_SLOTS) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                        .clickable(onClick = onAddSlot),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = stringResource(R.string.quick_add_tool),
+                        tint = MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
         }
     }
 }
 
+/**
+ * Edits one quick tool: the tool itself, its color from the full palette (with the last ten picked
+ * colors underneath), a size bar with a counter, and an opacity bar for the tools that have one.
+ */
 @Composable
 fun QuickSlotDialog(
     slot: QuickSlot,
@@ -153,28 +182,38 @@ fun QuickSlotDialog(
     var tool by remember { mutableStateOf(slot.tool) }
     var color by remember { mutableIntStateOf(slot.colorArgb) }
     var size by remember { mutableFloatStateOf(slot.size) }
-    val sizeState = LocalSizePresets.current
-    fun sizesOf(t: ToolMode): List<Float>? =
-        sizePresetKey(t)?.let { key -> sizeState.values[key]?.filter { it > 0f } }
+    val paletteState = LocalPalettes.current
+    val recentState = LocalRecentColors.current
 
-    val palette = paletteFor(tool)
-    val presets = sizesOf(tool)
+    fun colorsOf(t: ToolMode): List<Int>? =
+        paletteKeyFor(t)?.let { key -> paletteState.values[key] }
 
     fun choose(newTool: ToolMode) {
         tool = newTool
-        paletteFor(newTool)?.let { colors ->
-            if (colors.none { it.toArgb() == color }) color = colors.first().toArgb()
+        colorsOf(newTool)?.let { colors ->
+            if (colors.none { (it and 0xFFFFFF) == (color and 0xFFFFFF) }) {
+                color = colors.first()
+            }
         }
-        sizesOf(newTool)?.let { sizes ->
-            if (sizes.isNotEmpty() && sizes.none { abs(it - size) < 0.01f }) size = sizes.getOrElse(1) { sizes.first() }
+        sizeRangeFor(newTool)?.let { range ->
+            if (size !in range) size = (range.start + range.endInclusive) / 2f
         }
     }
+
+    val paletteKey = paletteKeyFor(tool)
+    val palette = colorsOf(tool)
+    val sizeRange = sizeRangeFor(tool)
+    val opacityTool = hasOpacity(tool)
+    val alpha = ((color ushr 24) and 0xFF) / 255f
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.quick_customize)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -199,52 +238,70 @@ fun QuickSlotDialog(
                         }
                     }
                 }
-                if (palette != null) {
+                if (paletteKey != null && palette != null) {
+                    FullColorGrid(selectedRgb = color and 0xFFFFFF) { argb ->
+                        color = ((if (opacityTool) (alpha * 255f).roundToInt().coerceIn(1, 255) else 255) shl 24) or (argb and 0xFFFFFF)
+                        recentState.add(argb)
+                    }
+                    RecentColorsRow(selectedRgb = color and 0xFFFFFF) { argb ->
+                        color = ((if (opacityTool) (alpha * 255f).roundToInt().coerceIn(1, 255) else 255) shl 24) or (argb and 0xFFFFFF)
+                    }
+                }
+                if (sizeRange != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = stringResource(R.string.width_label) + ": " +
+                                if (sizeRange.endInclusive <= 30f) String.format("%.1f", size) else size.roundToInt().toString(),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                     Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        palette.forEach { swatch ->
-                            val argb = swatch.toArgb()
-                            val selected = argb == color
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(swatch)
-                                    .border(
-                                        width = if (selected) 3.dp else 1.dp,
-                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                        shape = CircleShape
-                                    )
-                                    .clickable { color = argb }
-                            )
+                        QuickStepperButton(minus = true) {
+                            size = (size - 1f).coerceAtLeast(sizeRange.start)
+                        }
+                        Slider(
+                            value = size.coerceIn(sizeRange.start, sizeRange.endInclusive),
+                            onValueChange = { size = it },
+                            valueRange = sizeRange,
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuickStepperButton(minus = false) {
+                            size = (size + 1f).coerceAtMost(sizeRange.endInclusive)
                         }
                     }
                 }
-                if (presets != null) {
-                    val diameters = listOf(8.dp, 14.dp, 20.dp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        presets.forEachIndexed { index, preset ->
-                            val selected = abs(preset - size) < 0.01f
+                if (opacityTool) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFCFCFCF))
+                        ) {
                             Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                                    .clickable { size = preset },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    Modifier
-                                        .size(diameters[index.coerceAtMost(diameters.lastIndex)])
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.onSurface)
-                                )
-                            }
+                                Modifier
+                                    .matchParentSize()
+                                    .background(Color(color))
+                            )
                         }
+                        Text(
+                            text = stringResource(R.string.opacity) + "  " + (alpha * 100f).roundToInt() + "%",
+                            style = MaterialTheme.typography.labelLarge
+                        )
                     }
+                    Slider(
+                        value = alpha.coerceIn(0.1f, 1f),
+                        onValueChange = { a ->
+                            color = ((a * 255f).roundToInt().coerceIn(1, 255) shl 24) or (color and 0xFFFFFF)
+                        },
+                        valueRange = 0.1f..1f
+                    )
                 }
                 Text(
                     text = stringResource(R.string.quick_customize_hint),
@@ -263,4 +320,23 @@ fun QuickSlotDialog(
             }
         }
     )
+}
+
+@Composable
+private fun QuickStepperButton(minus: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = if (minus) Icons.Rounded.Remove else Icons.Rounded.Add,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp)
+        )
+    }
 }

@@ -3,6 +3,7 @@ package com.studynotes.app.ui.viewer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.height
 
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -39,28 +41,104 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-/** Ten shades of one color: four tints, the color itself, five darker shades. */
-internal fun shadesOf(baseArgb: Int): List<Int> {
-    val base = baseArgb or (0xFF shl 24)
-    val white = 0xFFFFFFFF.toInt()
+/** Base hues of the full palette grid, one column each. */
+private val paletteHues = listOf(
+    0xFFF44336.toInt(), 0xFFFF9800.toInt(), 0xFFFFEB3B.toInt(), 0xFF4CAF50.toInt(),
+    0xFF009688.toInt(), 0xFF00BCD4.toInt(), 0xFF2196F3.toInt(), 0xFF3F51B5.toInt(),
+    0xFF9C27B0.toInt(), 0xFFE91E63.toInt()
+)
+
+/** Grays from white to black, shown as the top row of the full palette. */
+private val paletteGrays = listOf(
+    0xFFFFFFFF.toInt(), 0xFFE0E0E0.toInt(), 0xFFBDBDBD.toInt(), 0xFF9E9E9E.toInt(),
+    0xFF757575.toInt(), 0xFF616161.toInt(), 0xFF424242.toInt(), 0xFF303030.toInt(),
+    0xFF212121.toInt(), 0xFF000000.toInt()
+)
+
+/**
+ * Rows of the full palette: the gray row first, then each hue in five steps from dark to light,
+ * one row per step. Every row has one cell per hue column.
+ */
+internal fun fullPaletteRows(): List<List<Int>> {
     val black = 0xFF000000.toInt()
-    return listOf(
-        ColorUtils.blendARGB(base, white, 0.80f),
-        ColorUtils.blendARGB(base, white, 0.60f),
-        ColorUtils.blendARGB(base, white, 0.40f),
-        ColorUtils.blendARGB(base, white, 0.20f),
-        base,
-        ColorUtils.blendARGB(base, black, 0.15f),
-        ColorUtils.blendARGB(base, black, 0.30f),
-        ColorUtils.blendARGB(base, black, 0.45f),
-        ColorUtils.blendARGB(base, black, 0.60f),
-        ColorUtils.blendARGB(base, black, 0.75f)
+    val white = 0xFFFFFFFF.toInt()
+    val mixes = listOf(
+        { c: Int -> ColorUtils.blendARGB(c, black, 0.45f) },
+        { c: Int -> ColorUtils.blendARGB(c, black, 0.22f) },
+        { c: Int -> c },
+        { c: Int -> ColorUtils.blendARGB(c, white, 0.32f) },
+        { c: Int -> ColorUtils.blendARGB(c, white, 0.58f) }
     )
+    return listOf(paletteGrays) + mixes.map { mix -> paletteHues.map(mix) }
+}
+
+/** The full color grid: grays on top, hues below in dark-to-light rows. */
+@Composable
+internal fun FullColorGrid(selectedRgb: Int, onPick: (Int) -> Unit) {
+    Column(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        fullPaletteRows().forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { argb ->
+                    val selected = (argb and 0xFFFFFF) == selectedRgb
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(Color(argb))
+                            .border(
+                                width = if (selected) 3.dp else 1.dp,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                shape = CircleShape
+                            )
+                            .clickable { onPick(argb) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The last colors picked from the full palette, most recent first. Shown only when not empty. */
+@Composable
+internal fun RecentColorsRow(selectedRgb: Int, onPick: (Int) -> Unit) {
+    val recent = LocalRecentColors.current.colors
+    if (recent.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = stringResource(R.string.recent_colors),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            recent.forEach { argb ->
+                val selected = (argb and 0xFFFFFF) == selectedRgb
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(Color(argb))
+                        .border(
+                            width = if (selected) 3.dp else 1.dp,
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                            shape = CircleShape
+                        )
+                        .clickable { onPick(argb) }
+                )
+            }
+        }
+    }
 }
 
 /**
- * Shows more shades of a color (opened by a long press on a color dot) and, when [opacity] is true,
- * a transparency slider. Every change is applied right away through [onPick].
+ * Full palette opened by a long press on a color dot: the gray row, every hue from dark to light,
+ * the last ten picked colors, and, when [opacity] is true, a transparency slider. Every change is
+ * applied right away through [onPick].
  * For highlighters a stored fully opaque value means "default highlighter strength".
  */
 @Composable
@@ -82,7 +160,6 @@ internal fun ColorShadePopup(
         }
     }
     var alpha by remember { mutableFloatStateOf(startAlpha) }
-    val shades = remember(base) { shadesOf(base) }
     val minAlpha = 0.1f
     val maxAlpha = if (highlighter) 0.98f else 1f
 
@@ -101,27 +178,13 @@ internal fun ColorShadePopup(
                 modifier = Modifier.padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                shades.chunked(5).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        row.forEach { argb ->
-                            val selected = (argb and 0xFFFFFF) == rgb
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(argb))
-                                    .border(
-                                        width = if (selected) 3.dp else 1.dp,
-                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                        shape = CircleShape
-                                    )
-                                    .clickable {
-                                        rgb = argb and 0xFFFFFF
-                                        emit()
-                                    }
-                            )
-                        }
-                    }
+                FullColorGrid(selectedRgb = rgb) { argb ->
+                    rgb = argb and 0xFFFFFF
+                    emit()
+                }
+                RecentColorsRow(selectedRgb = rgb) { argb ->
+                    rgb = argb and 0xFFFFFF
+                    emit()
                 }
                 if (opacity) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
