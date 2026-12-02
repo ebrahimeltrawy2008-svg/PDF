@@ -1,6 +1,8 @@
 package com.studynotes.app
 
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -42,13 +44,26 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleViewIntent(intent)
+        handleIncomingIntent(intent)
     }
 
-    /** A PDF opened from another app ("Open with"): import it, then show it in the viewer. */
-    private fun handleViewIntent(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_VIEW) return
-        val uri = intent.data ?: return
+    /**
+     * A PDF handed over by another app: import it, then show it in the viewer.
+     * Handles both "Open with" (ACTION_VIEW, file in the intent data) and the
+     * Share sheet (ACTION_SEND, file in EXTRA_STREAM).
+     */
+    private fun handleIncomingIntent(intent: Intent?) {
+        val uri: Uri? = when (intent?.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+            else -> null
+        } ?: return
         // Consume the intent so a rotation or recreation does not import the file twice.
         intent.action = null
         val app = application as StudyNotesApp
@@ -70,7 +85,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val app = application as StudyNotesApp
-        if (savedInstanceState == null) handleViewIntent(intent)
+        if (savedInstanceState == null) handleIncomingIntent(intent)
         setContent {
             val themeMode by app.settings.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
             val sizePresets by app.settings.sizePresets.collectAsStateWithLifecycle(initialValue = defaultSizePresets())
