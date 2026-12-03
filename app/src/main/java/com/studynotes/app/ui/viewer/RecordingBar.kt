@@ -44,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,10 +63,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -84,7 +87,8 @@ private val BarText = Color(0xFFF1F3F7)
 private val BarTextDim = Color(0xFF9AA3B2)
 private val BarTrack = Color(0x33FFFFFF)
 private val SKIP_STEP_MS = 10_000L
-private val SPEEDS = listOf(1f, 1.25f, 1.5f, 1.75f, 2f)
+private const val MIN_SPEED = 0.5f
+private const val MAX_SPEED = 3.0f
 
 /**
  * Small dark floating bar over the PDF that plays the recording the user shared with the app.
@@ -273,32 +277,28 @@ private fun ExpandedPanel(
                 onTap = null,
                 modifier = Modifier.fillMaxWidth()
             )
-            Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatTime(state.positionMs), color = BarTextDim, fontSize = 11.sp)
-                Text(if (state.durationMs > 0L) formatTime(state.durationMs) else "--:--", color = BarTextDim, fontSize = 11.sp)
+            // Times read left to right under a left-to-right track, whatever the app language is.
+            ForceLeftToRight {
+                Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(formatTime(state.positionMs), color = BarTextDim, fontSize = 11.sp)
+                    Text(if (state.durationMs > 0L) formatTime(state.durationMs) else "--:--", color = BarTextDim, fontSize = 11.sp)
+                }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val next = SPEEDS.firstOrNull { it > state.speed + 0.01f } ?: SPEEDS.first()
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0x1FFFFFFF))
-                        .clickable { onSpeed(next) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Text("${formatSpeed(state.speed)}x", color = BarText, fontSize = 12.sp)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SkipButton(true) { onSkip(-SKIP_STEP_MS) }
-                    PlayButton(state.playing, 44.dp, onTogglePlay, Modifier)
-                    SkipButton(false) { onSkip(SKIP_STEP_MS) }
-                }
-                Box(Modifier.width(44.dp))
+                SkipButton(true) { onSkip(-SKIP_STEP_MS) }
+                Box(Modifier.width(14.dp))
+                PlayButton(state.playing, 44.dp, onTogglePlay, Modifier)
+                Box(Modifier.width(14.dp))
+                SkipButton(false) { onSkip(SKIP_STEP_MS) }
             }
+            SpeedSlider(
+                speed = state.speed,
+                onSpeed = onSpeed,
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+            )
         }
     }
 }
@@ -440,8 +440,10 @@ private fun PlayButton(playing: Boolean, size: androidx.compose.ui.unit.Dp, onCl
 }
 
 /**
- * Seek track. Drag to scrub (the audio jumps when the finger lifts); a tap seeks there, or runs
- * [onTap] when given (the collapsed bar uses it to open the panel).
+ * Seek track. It is always laid out left to right, so the filled part, the thumb and the finger move
+ * the same way even when the app runs in Arabic: drag right and the recording moves forward.
+ * Drag to scrub (the audio jumps when the finger lifts); a tap seeks there, or runs [onTap] when
+ * given (the collapsed bar uses it to open the panel).
  */
 @Composable
 private fun SeekTrack(
@@ -459,47 +461,129 @@ private fun SeekTrack(
     val trackHeight = if (thick) 6.dp else 4.dp
     val touchHeight = if (thick) 30.dp else 22.dp
     val accent = MaterialTheme.colorScheme.primary
-    Box(
-        modifier
-            .fillMaxWidth()
-            .height(touchHeight)
-            .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
-            .pointerInput(enabled, durationMs, onTap) {
-                detectTapGestures { p ->
-                    if (onTap != null) onTap()
-                    else if (enabled) onSeek((p.x / widthPx).coerceIn(0f, 1f).let { (it * durationMs).toLong() })
+    ForceLeftToRight {
+        Box(
+            modifier
+                .fillMaxWidth()
+                .height(touchHeight)
+                .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
+                .pointerInput(enabled, durationMs, onTap) {
+                    detectTapGestures { p ->
+                        if (onTap != null) onTap()
+                        else if (enabled) onSeek((p.x / widthPx).coerceIn(0f, 1f).let { (it * durationMs).toLong() })
+                    }
                 }
+                .pointerInput(enabled, durationMs) {
+                    if (!enabled) return@pointerInput
+                    detectHorizontalDragGestures(
+                        onDragStart = { p -> dragFraction = (p.x / widthPx).coerceIn(0f, 1f) },
+                        onDragEnd = {
+                            dragFraction?.let { onSeek((it * durationMs).toLong()) }
+                            dragFraction = null
+                        },
+                        onDragCancel = { dragFraction = null }
+                    ) { change, delta ->
+                        change.consume()
+                        dragFraction = ((dragFraction ?: 0f) + delta / widthPx).coerceIn(0f, 1f)
+                    }
+                },
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(Modifier.fillMaxWidth().height(trackHeight).clip(CircleShape).background(BarTrack))
+            Box(Modifier.fillMaxWidth(fraction).height(trackHeight).clip(CircleShape).background(accent))
+            if (thick || dragFraction != null) {
+                val thumb = if (thick) 14.dp else 10.dp
+                Box(
+                    Modifier
+                        .absoluteOffset { IntOffset((fraction * widthPx - thumb.toPx() / 2f).roundToInt(), 0) }
+                        .size(thumb)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                )
             }
-            .pointerInput(enabled, durationMs) {
-                if (!enabled) return@pointerInput
-                detectHorizontalDragGestures(
-                    onDragStart = { p -> dragFraction = (p.x / widthPx).coerceIn(0f, 1f) },
-                    onDragEnd = {
-                        dragFraction?.let { onSeek((it * durationMs).toLong()) }
-                        dragFraction = null
-                    },
-                    onDragCancel = { dragFraction = null }
-                ) { change, delta ->
-                    change.consume()
-                    dragFraction = ((dragFraction ?: 0f) + delta / widthPx).coerceIn(0f, 1f)
-                }
-            },
-        contentAlignment = Alignment.CenterStart
-    ) {
-        Box(Modifier.fillMaxWidth().height(trackHeight).clip(CircleShape).background(BarTrack))
-        Box(Modifier.fillMaxWidth(fraction).height(trackHeight).clip(CircleShape).background(accent))
-        if (thick || dragFraction != null) {
-            val thumb = if (thick) 14.dp else 10.dp
-            Box(
-                Modifier
-                    .absoluteOffset { IntOffset((fraction * widthPx - thumb.toPx() / 2f).roundToInt(), 0) }
-                    .size(thumb)
-                    .clip(CircleShape)
-                    .background(Color.White)
-            )
         }
     }
 }
+
+/**
+ * Speed control in the shape of Telegram's: a straight track from 0.5x to 3.0x that can be tapped
+ * or dragged, with 0.1x steps, so any value such as 0.8x can be picked and left there. The value
+ * shown at the end of the row follows the thumb while it moves.
+ */
+@Composable
+private fun SpeedSlider(speed: Float, onSpeed: (Float) -> Unit, modifier: Modifier = Modifier) {
+    var widthPx by remember { mutableFloatStateOf(1f) }
+    var dragValue by remember { mutableStateOf<Float?>(null) }
+    val value = (dragValue ?: speed).coerceIn(MIN_SPEED, MAX_SPEED)
+    val fraction = ((value - MIN_SPEED) / (MAX_SPEED - MIN_SPEED)).coerceIn(0f, 1f)
+    val dragging = dragValue != null
+
+    fun speedAt(x: Float): Float =
+        snapSpeed(MIN_SPEED + (x / widthPx).coerceIn(0f, 1f) * (MAX_SPEED - MIN_SPEED))
+
+    ForceLeftToRight {
+        Column(modifier) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.audio_bar_speed), color = BarTextDim, fontSize = 11.sp)
+                Box(Modifier.weight(1f))
+                Text("${formatSpeed(value)}x", color = BarText, fontSize = 12.sp)
+            }
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(30.dp)
+                    .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
+                    .pointerInput(Unit) { detectTapGestures { p -> onSpeed(speedAt(p.x)) } }
+                    .pointerInput(Unit) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { p -> dragValue = speedAt(p.x) },
+                            onDragEnd = {
+                                dragValue?.let(onSpeed)
+                                dragValue = null
+                            },
+                            onDragCancel = { dragValue = null }
+                        ) { change, delta ->
+                            change.consume()
+                            val from = dragValue ?: value
+                            val step = (delta / widthPx) * (MAX_SPEED - MIN_SPEED)
+                            dragValue = snapSpeed((from + step).coerceIn(MIN_SPEED, MAX_SPEED))
+                        }
+                    },
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(BarTrack))
+                Box(Modifier.fillMaxWidth(fraction).height(4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+                // A small tick at 1x, the natural speed.
+                Box(
+                    Modifier
+                        .absoluteOffset {
+                            IntOffset((widthPx * ((1f - MIN_SPEED) / (MAX_SPEED - MIN_SPEED))).roundToInt(), 0)
+                        }
+                        .size(width = 1.dp, height = 10.dp)
+                        .background(BarTextDim)
+                )
+                val thumb = if (dragging) 16.dp else 12.dp
+                Box(
+                    Modifier
+                        .absoluteOffset { IntOffset((fraction * widthPx - thumb.toPx() / 2f).roundToInt(), 0) }
+                        .size(thumb)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                )
+            }
+        }
+    }
+}
+
+/** Lays its content out left to right whatever the app language is, so media controls do not mirror. */
+@Composable
+private fun ForceLeftToRight(content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) { content() }
+}
+
+/** Rounds a speed to the nearest 0.1x, which is the step the slider works in. */
+private fun snapSpeed(value: Float): Float = (value * 10f).roundToInt() / 10f
+
 
 private fun formatTime(ms: Long): String {
     val total = (ms / 1000).coerceAtLeast(0)

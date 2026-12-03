@@ -153,6 +153,7 @@
     <string name="audio_bar_back_10">Back 10 seconds</string>
     <string name="audio_bar_forward_10">Forward 10 seconds</string>
     <string name="audio_bar_minimize">Minimize</string>
+    <string name="audio_bar_speed">Speed</string>
     <string name="recordings_title">Recordings</string>
     <string name="recordings_empty">No recordings yet. Share a recording from Telegram or the recorder and pick TNotes.</string>
     <string name="recordings_days_left">%1$d days left</string>

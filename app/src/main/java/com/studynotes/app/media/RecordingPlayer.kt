@@ -250,7 +250,7 @@ class RecordingPlayer(context: Context) {
 
     /** Playback speed. This really works now: the app owns the player, unlike another app's audio. */
     fun setSpeed(value: Float) {
-        speed = value.coerceIn(0.5f, 2.5f)
+        speed = value.coerceIn(0.5f, 3.0f)
         applySpeed()
         _state.value = _state.value?.copy(speed = speed)
     }
