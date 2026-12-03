@@ -18,7 +18,7 @@ class StudyNotesApp : Application() {
     val database: AppDatabase by lazy { AppDatabase.getInstance(this) }
     val repository: AppRepository by lazy { AppRepository(this, database) }
     val settings: SettingsRepository by lazy { SettingsRepository(this) }
-    val audio: com.studynotes.app.media.AudioSessionMonitor by lazy { com.studynotes.app.media.AudioSessionMonitor(this) }
+    val recorder: com.studynotes.app.media.RecordingPlayer by lazy { com.studynotes.app.media.RecordingPlayer(this) }
 
     /** Tool, color, size and lock settings are shared by every open file, so switching tabs keeps them. */
     val toolStateFlow = MutableStateFlow(ToolState())
@@ -38,5 +38,7 @@ class StudyNotesApp : Application() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             if (settings.copyFilesOnImport.first()) repository.migrateReferencedDocuments()
         }
+        // Drops recordings older than 10 days and loads the newest one into the floating bar.
+        recorder.init()
     }
 }

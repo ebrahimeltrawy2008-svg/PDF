@@ -978,7 +978,7 @@ class DocumentView @JvmOverloads constructor(
     }
 
     private fun canDraw(kind: Kind): Boolean {
-        if (toolState.studyMode || toolState.mode == ToolMode.HAND) return false
+        if (toolState.mode == ToolMode.HAND) return false
         return when (kind) {
             Kind.STYLUS -> true
             Kind.PALM -> false
@@ -1149,7 +1149,7 @@ class DocumentView @JvmOverloads constructor(
             Mode.SCROLL -> if (!cancelled) {
                 velocityTracker?.addMovement(event)
                 if (!moved && event.eventTime - downTime < TAP_TIMEOUT_MS) {
-                    handleTap(downX, downY)
+                    // A tap does nothing by itself; the tape buttons handle their own presses.
                 } else {
                     velocityTracker?.computeCurrentVelocity(1000, maxFling)
                     fling(velocityTracker?.xVelocity ?: 0f, velocityTracker?.yVelocity ?: 0f)
@@ -1270,18 +1270,6 @@ class DocumentView @JvmOverloads constructor(
             flinging = false
             scheduleDetail()
         }
-    }
-
-    private fun handleTap(x: Float, y: Float) {
-        if (!toolState.studyMode) return
-        val dy = docY(y)
-        val page = pageIndexAtDocY(dy)
-        if (page < 0) return
-        val nx = (docX(x) - pagePad) / pageW
-        val ny = (dy - pageTops[page]) / pageHeights[page]
-        val tapes = pages[page]?.tapes ?: return
-        val hit = tapes.lastOrNull { nx in it.left..it.right && ny in it.top..it.bottom }
-        if (hit != null) listener?.onTapeTapped(hit.id)
     }
 
     // ---------- Drawing gestures ----------

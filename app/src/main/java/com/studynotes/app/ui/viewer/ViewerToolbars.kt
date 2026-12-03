@@ -54,7 +54,7 @@ import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.Redo
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Texture
 import androidx.compose.material.icons.rounded.Undo
@@ -155,8 +155,7 @@ fun CompactToolbar(
     onRedo: () -> Unit,
     onToolSelected: (ToolMode) -> Unit,
     onToolUpdate: ((ToolState) -> ToolState) -> Unit,
-    onToggleStudy: () -> Unit,
-    onHideAllTapes: () -> Unit,
+    onOpenRecordings: () -> Unit,
     onExport: () -> Unit,
     onClearPage: () -> Unit,
     onTogglePalm: () -> Unit,
@@ -194,13 +193,13 @@ fun CompactToolbar(
             if (vertical) {
                 VerticalBar(
                     edge, pageLabel, onPageClick, canUndo, canRedo, toolState, highlightedTool,
-                    onBack, onUndo, onRedo, onToolSelected, onToolUpdate, onToggleStudy, onHideAllTapes,
+                    onBack, onUndo, onRedo, onToolSelected, onToolUpdate, onOpenRecordings,
                     onExport, onClearPage, onTogglePalm, onHideToolbars, onDragStart, onDrag, onDragEnd
                 )
             } else {
                 HorizontalBar(
                     edge, pageLabel, onPageClick, canUndo, canRedo, toolState, highlightedTool,
-                    onBack, onUndo, onRedo, onToolSelected, onToolUpdate, onToggleStudy, onHideAllTapes,
+                    onBack, onUndo, onRedo, onToolSelected, onToolUpdate, onOpenRecordings,
                     onExport, onClearPage, onTogglePalm, onHideToolbars, onDragStart, onDrag, onDragEnd
                 )
             }
@@ -223,8 +222,7 @@ private fun HorizontalBar(
     onRedo: () -> Unit,
     onToolSelected: (ToolMode) -> Unit,
     onToolUpdate: ((ToolState) -> ToolState) -> Unit,
-    onToggleStudy: () -> Unit,
-    onHideAllTapes: () -> Unit,
+    onOpenRecordings: () -> Unit,
     onExport: () -> Unit,
     onClearPage: () -> Unit,
     onTogglePalm: () -> Unit,
@@ -236,7 +234,7 @@ private fun HorizontalBar(
     if (LocalDense.current) {
         SingleRowBar(
             edge, pageLabel, onPageClick, canUndo, canRedo, toolState, highlightedTool,
-            onBack, onUndo, onRedo, onToolSelected, onToolUpdate, onToggleStudy, onHideAllTapes,
+            onBack, onUndo, onRedo, onToolSelected, onToolUpdate, onOpenRecordings,
             onExport, onClearPage, onTogglePalm, onHideToolbars, onDragStart, onDrag, onDragEnd
         )
         return
@@ -257,27 +255,18 @@ private fun HorizontalBar(
             }
             PageChip(text = pageLabel, onClick = onPageClick)
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                if (toolState.studyMode) {
-                    Text(
-                        text = stringResource(R.string.study_mode),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .clip(TRAY_SHAPE)
-                            .background(trayColor())
-                            .horizontalScroll(rememberScrollState())
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ToolButtons(highlightedTool, onToolSelected)
-                    }
+                Row(
+                    modifier = Modifier
+                        .clip(TRAY_SHAPE)
+                        .background(trayColor())
+                        .horizontalScroll(rememberScrollState())
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ToolButtons(highlightedTool, onToolSelected)
                 }
+
             }
             Row(
                 modifier = Modifier
@@ -287,7 +276,7 @@ private fun HorizontalBar(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ActionButtons(toolState, onToolUpdate, onToggleStudy, onExport, onClearPage, onTogglePalm)
+                ActionButtons(toolState, onToolUpdate, onExport, onClearPage, onTogglePalm, onOpenRecordings)
             }
         }
         Row(
@@ -297,123 +286,6 @@ private fun HorizontalBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (toolState.studyMode) {
-                Text(
-                    text = stringResource(R.string.study_mode_hint),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = 6.dp)
-                )
-                FilledTonalButton(onClick = onHideAllTapes, modifier = Modifier.height(34.dp)) {
-                    Text(stringResource(R.string.hide_all_tapes), style = MaterialTheme.typography.labelMedium)
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .clip(TRAY_SHAPE)
-                        .background(trayColor())
-                        .padding(horizontal = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    MiniIconButton(onClick = onUndo, enabled = canUndo) {
-                        Icon(Icons.Rounded.Undo, contentDescription = stringResource(R.string.undo), modifier = Modifier.size(20.dp))
-                    }
-                    MiniIconButton(onClick = onRedo, enabled = canRedo) {
-                        Icon(Icons.Rounded.Redo, contentDescription = stringResource(R.string.redo), modifier = Modifier.size(20.dp))
-                    }
-                }
-                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    Row(
-                        modifier = Modifier
-                            .clip(TRAY_SHAPE)
-                            .background(trayColor())
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        ToolOptions(toolState, onToolUpdate, vertical = false)
-                    }
-                }
-            }
-            HideButton(edge, onHideToolbars)
-        }
-    }
-}
-
-/** Everything on one line: used on tablets in landscape, where there is room, to save height. */
-@Composable
-private fun SingleRowBar(
-    edge: ToolbarEdge,
-    pageLabel: String,
-    onPageClick: () -> Unit,
-    canUndo: Boolean,
-    canRedo: Boolean,
-    toolState: ToolState,
-    highlightedTool: ToolMode,
-    onBack: () -> Unit,
-    onUndo: () -> Unit,
-    onRedo: () -> Unit,
-    onToolSelected: (ToolMode) -> Unit,
-    onToolUpdate: ((ToolState) -> ToolState) -> Unit,
-    onToggleStudy: () -> Unit,
-    onHideAllTapes: () -> Unit,
-    onExport: () -> Unit,
-    onClearPage: () -> Unit,
-    onTogglePalm: () -> Unit,
-    onHideToolbars: () -> Unit,
-    onDragStart: () -> Unit,
-    onDrag: (Offset, Offset) -> Unit,
-    onDragEnd: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .then(if (edge == ToolbarEdge.TOP) Modifier.statusBarsPadding() else Modifier.navigationBarsPadding())
-            .padding(horizontal = 14.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        DragHandle(onDragStart, onDrag, onDragEnd)
-        MiniIconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.back), modifier = Modifier.size(20.dp))
-        }
-        PageChip(text = pageLabel, onClick = onPageClick)
-        if (toolState.studyMode) {
-            Text(
-                text = stringResource(R.string.study_mode),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1
-            )
-            Text(
-                text = stringResource(R.string.study_mode_hint),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 6.dp)
-            )
-            FilledTonalButton(onClick = onHideAllTapes, modifier = Modifier.height(32.dp)) {
-                Text(stringResource(R.string.hide_all_tapes), style = MaterialTheme.typography.labelMedium)
-            }
-        } else {
-            Row(
-                modifier = Modifier
-                    .clip(TRAY_SHAPE)
-                    .background(trayColor())
-                    .horizontalScroll(rememberScrollState())
-                    .padding(2.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ToolButtons(highlightedTool, onToolSelected)
-            }
             Row(
                 modifier = Modifier
                     .clip(TRAY_SHAPE)
@@ -434,14 +306,94 @@ private fun SingleRowBar(
                         .clip(TRAY_SHAPE)
                         .background(trayColor())
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     ToolOptions(toolState, onToolUpdate, vertical = false)
                 }
             }
+
+            HideButton(edge, onHideToolbars)
         }
+    }
+}
+
+/** Everything on one line: used on tablets in landscape, where there is room, to save height. */
+@Composable
+private fun SingleRowBar(
+    edge: ToolbarEdge,
+    pageLabel: String,
+    onPageClick: () -> Unit,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    toolState: ToolState,
+    highlightedTool: ToolMode,
+    onBack: () -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onToolSelected: (ToolMode) -> Unit,
+    onToolUpdate: ((ToolState) -> ToolState) -> Unit,
+    onOpenRecordings: () -> Unit,
+    onExport: () -> Unit,
+    onClearPage: () -> Unit,
+    onTogglePalm: () -> Unit,
+    onHideToolbars: () -> Unit,
+    onDragStart: () -> Unit,
+    onDrag: (Offset, Offset) -> Unit,
+    onDragEnd: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .then(if (edge == ToolbarEdge.TOP) Modifier.statusBarsPadding() else Modifier.navigationBarsPadding())
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        DragHandle(onDragStart, onDrag, onDragEnd)
+        MiniIconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.back), modifier = Modifier.size(20.dp))
+        }
+        PageChip(text = pageLabel, onClick = onPageClick)
+        Row(
+            modifier = Modifier
+                .clip(TRAY_SHAPE)
+                .background(trayColor())
+                .horizontalScroll(rememberScrollState())
+                .padding(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ToolButtons(highlightedTool, onToolSelected)
+        }
+        Row(
+            modifier = Modifier
+                .clip(TRAY_SHAPE)
+                .background(trayColor())
+                .padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MiniIconButton(onClick = onUndo, enabled = canUndo) {
+                Icon(Icons.Rounded.Undo, contentDescription = stringResource(R.string.undo), modifier = Modifier.size(20.dp))
+            }
+            MiniIconButton(onClick = onRedo, enabled = canRedo) {
+                Icon(Icons.Rounded.Redo, contentDescription = stringResource(R.string.redo), modifier = Modifier.size(20.dp))
+            }
+        }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            Row(
+                modifier = Modifier
+                    .clip(TRAY_SHAPE)
+                    .background(trayColor())
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ToolOptions(toolState, onToolUpdate, vertical = false)
+            }
+        }
+
         Row(
             modifier = Modifier
                 .clip(TRAY_SHAPE)
@@ -450,7 +402,7 @@ private fun SingleRowBar(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ActionButtons(toolState, onToolUpdate, onToggleStudy, onExport, onClearPage, onTogglePalm)
+            ActionButtons(toolState, onToolUpdate, onExport, onClearPage, onTogglePalm, onOpenRecordings)
         }
         HideButton(edge, onHideToolbars)
     }
@@ -470,8 +422,7 @@ private fun VerticalBar(
     onRedo: () -> Unit,
     onToolSelected: (ToolMode) -> Unit,
     onToolUpdate: ((ToolState) -> ToolState) -> Unit,
-    onToggleStudy: () -> Unit,
-    onHideAllTapes: () -> Unit,
+    onOpenRecordings: () -> Unit,
     onExport: () -> Unit,
     onClearPage: () -> Unit,
     onTogglePalm: () -> Unit,
@@ -500,18 +451,6 @@ private fun VerticalBar(
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.back), modifier = Modifier.size(20.dp))
             }
             PageChip(text = pageLabel.substringBefore(' '), onClick = onPageClick)
-            if (!toolState.studyMode) {
-                Column(
-                    modifier = Modifier
-                        .clip(TRAY_SHAPE)
-                        .background(trayColor())
-                        .padding(3.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    ToolButtons(highlightedTool, onToolSelected)
-                }
-            }
             Column(
                 modifier = Modifier
                     .clip(TRAY_SHAPE)
@@ -520,7 +459,18 @@ private fun VerticalBar(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                ActionButtons(toolState, onToolUpdate, onToggleStudy, onExport, onClearPage, onTogglePalm)
+                ToolButtons(highlightedTool, onToolSelected)
+            }
+
+            Column(
+                modifier = Modifier
+                    .clip(TRAY_SHAPE)
+                    .background(trayColor())
+                    .padding(3.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                ActionButtons(toolState, onToolUpdate, onExport, onClearPage, onTogglePalm, onOpenRecordings)
             }
         }
         Column(
@@ -532,36 +482,31 @@ private fun VerticalBar(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             HideButton(edge, onHideToolbars)
-            if (toolState.studyMode) {
-                MiniIconButton(onClick = onHideAllTapes) {
-                    Icon(Icons.Rounded.VisibilityOff, contentDescription = stringResource(R.string.hide_all_tapes), modifier = Modifier.size(20.dp))
+            Column(
+                modifier = Modifier
+                    .clip(TRAY_SHAPE)
+                    .background(trayColor())
+                    .padding(vertical = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                MiniIconButton(onClick = onUndo, enabled = canUndo) {
+                    Icon(Icons.Rounded.Undo, contentDescription = stringResource(R.string.undo), modifier = Modifier.size(20.dp))
                 }
-            } else {
-                Column(
-                    modifier = Modifier
-                        .clip(TRAY_SHAPE)
-                        .background(trayColor())
-                        .padding(vertical = 2.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    MiniIconButton(onClick = onUndo, enabled = canUndo) {
-                        Icon(Icons.Rounded.Undo, contentDescription = stringResource(R.string.undo), modifier = Modifier.size(20.dp))
-                    }
-                    MiniIconButton(onClick = onRedo, enabled = canRedo) {
-                        Icon(Icons.Rounded.Redo, contentDescription = stringResource(R.string.redo), modifier = Modifier.size(20.dp))
-                    }
-                }
-                Column(
-                    modifier = Modifier
-                        .clip(TRAY_SHAPE)
-                        .background(trayColor())
-                        .padding(horizontal = 4.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    ToolOptions(toolState, onToolUpdate, vertical = true)
+                MiniIconButton(onClick = onRedo, enabled = canRedo) {
+                    Icon(Icons.Rounded.Redo, contentDescription = stringResource(R.string.redo), modifier = Modifier.size(20.dp))
                 }
             }
+            Column(
+                modifier = Modifier
+                    .clip(TRAY_SHAPE)
+                    .background(trayColor())
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ToolOptions(toolState, onToolUpdate, vertical = true)
+            }
+
         }
     }
 }
@@ -637,10 +582,10 @@ private fun ToolButtons(highlightedTool: ToolMode, onToolSelected: (ToolMode) ->
 private fun ActionButtons(
     toolState: ToolState,
     onToolUpdate: ((ToolState) -> ToolState) -> Unit,
-    onToggleStudy: () -> Unit,
     onExport: () -> Unit,
     onClearPage: () -> Unit,
-    onTogglePalm: () -> Unit
+    onTogglePalm: () -> Unit,
+    onOpenRecordings: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     ToolIconButton(
@@ -650,10 +595,10 @@ private fun ActionButtons(
         onClick = { onToolUpdate { it.copy(zoomLocked = !it.zoomLocked) } }
     )
     ToolIconButton(
-        icon = Icons.Rounded.School,
-        description = stringResource(R.string.study_mode),
-        selected = toolState.studyMode,
-        onClick = onToggleStudy
+        icon = Icons.Rounded.AudioFile,
+        description = stringResource(R.string.recordings_title),
+        selected = false,
+        onClick = onOpenRecordings
     )
     Box {
         MiniIconButton(onClick = { menuOpen = true }) {

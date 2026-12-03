@@ -50,10 +50,8 @@ fun SettingsScreen(onBack: () -> Unit) {
     val copyFiles by settings.copyFilesOnImport.collectAsStateWithLifecycle(initialValue = true)
     val audioBar by settings.audioBarEnabled.collectAsStateWithLifecycle(initialValue = true)
     val app = context.applicationContext as StudyNotesApp
-    var audioAccess by remember { mutableStateOf(app.audio.hasAccess()) }
-    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-        audioAccess = app.audio.hasAccess()
-    }
+    val savedRecordings by app.recorder.recordings.collectAsStateWithLifecycle()
+    val loadedRecording by app.recorder.state.collectAsStateWithLifecycle()
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -130,34 +128,20 @@ fun SettingsScreen(onBack: () -> Unit) {
                 onCheckedChange = { scope.launch { settings.setAudioBarEnabled(it) } }
             )
             if (audioBar) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = stringResource(
-                            if (audioAccess) R.string.settings_audio_access_on else R.string.settings_audio_access_off
-                        ),
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f)
-                    )
-                    androidx.compose.material3.TextButton(onClick = {
-                        runCatching {
-                            context.startActivity(
-                                android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                            )
-                        }
-                    }) { Text(stringResource(R.string.settings_audio_access_open)) }
-                }
-                if (!audioAccess) {
-                    Text(
-                        text = stringResource(R.string.settings_audio_access_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 4.dp)
-                    )
-                }
+                val loaded = loadedRecording
+                Text(
+                    text = loaded?.let { stringResource(R.string.settings_recording_loaded, it.name) }
+                        ?: stringResource(R.string.settings_recording_none),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
+                )
+                Text(
+                    text = stringResource(R.string.settings_recordings_count, savedRecordings.size),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
             }
 
             SectionTitle(stringResource(R.string.settings_files))

@@ -65,6 +65,27 @@
                 <data android:mimeType="application/pdf" />
             </intent-filter>
 
+            <!-- Recordings shared from Telegram or a recorder app: the app keeps its own copy and plays it
+                 in the floating bar over the PDF. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/ogg" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="audio/*" />
+            </intent-filter>
+
             <!-- Some file managers send a PDF with a generic type; match by the .pdf name instead. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -78,18 +99,6 @@
                 <data android:pathPattern=".*\\.PDF" />
             </intent-filter>
         </activity>
-
-        <!-- Lets the floating audio bar see and control the audio playing in other apps (Telegram, file
-             players). It only works after the user grants "notification access"; no notification is read. -->
-        <service
-            android:name=".media.MediaListenerService"
-            android:exported="true"
-            android:label="@string/app_name"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
 
         <!-- Shares the downloaded APK with the system installer. A file:// uri would crash with
              FileUriExposedException on Android 7 and newer, so the APK goes through this provider. -->

@@ -48,9 +48,9 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * A PDF handed over by another app: import it, then show it in the viewer.
-     * Handles both "Open with" (ACTION_VIEW, file in the intent data) and the
-     * Share sheet (ACTION_SEND, file in EXTRA_STREAM).
+     * A file handed over by another app. A PDF is imported and shown in the viewer; a recording is
+     * copied into the app's storage and loaded into the floating bar. Handles both "Open with"
+     * (ACTION_VIEW, file in the intent data) and the Share sheet (ACTION_SEND, file in EXTRA_STREAM).
      */
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
@@ -65,15 +65,31 @@ class MainActivity : ComponentActivity() {
                 }
             else -> null
         } ?: return
+        val declaredType = intent.type
         // Consume the intent so a rotation or recreation does not import the file twice.
         intent.action = null
         val app = application as StudyNotesApp
         ioScope.launch {
-            app.repository.importExternalPdf(uri)
-                .onSuccess { pendingDocumentId = it.id }
-                .onFailure {
-                    Toast.makeText(this@MainActivity, "Can't open this PDF", Toast.LENGTH_LONG).show()
-                }
+            val mime = declaredType ?: runCatching { contentResolver.getType(uri) }.getOrNull()
+            if (mime?.startsWith("audio/") == true || mime == "application/ogg") {
+                app.recorder.import(uri)
+                    .onSuccess { name ->
+                        Toast.makeText(
+                            this@MainActivity,
+                            getString(R.string.toast_recording_added, name),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    .onFailure {
+                        Toast.makeText(this@MainActivity, R.string.toast_recording_failed, Toast.LENGTH_LONG).show()
+                    }
+            } else {
+                app.repository.importExternalPdf(uri)
+                    .onSuccess { pendingDocumentId = it.id }
+                    .onFailure {
+                        Toast.makeText(this@MainActivity, "Can't open this PDF", Toast.LENGTH_LONG).show()
+                    }
+            }
         }
     }
 

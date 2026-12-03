@@ -133,7 +133,11 @@ fun PdfViewerScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    val settings = (context.applicationContext as StudyNotesApp).settings
+    val app = context.applicationContext as StudyNotesApp
+    val settings = app.settings
+    val savedRecordings by app.recorder.recordings.collectAsStateWithLifecycle()
+    val loadedRecording by app.recorder.state.collectAsStateWithLifecycle()
+    var showRecordings by remember { mutableStateOf(false) }
 
     val document by viewModel.document.collectAsStateWithLifecycle()
     val pages by viewModel.pages.collectAsStateWithLifecycle()
@@ -182,7 +186,7 @@ fun PdfViewerScreen(
     val boundsValid = chromeVisible && bounds != null && dockBoundsEdge == edge
 
     // ---- File tabs (recent files) ----
-    val repository = (context.applicationContext as StudyNotesApp).repository
+    val repository = app.repository
     val openTabIds by settings.openTabs.collectAsStateWithLifecycle(initialValue = emptyList())
     var tabTitles by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
     var tabsBottomPx by remember { mutableIntStateOf(0) }
@@ -288,7 +292,6 @@ fun PdfViewerScreen(
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.flush() }
-    BackHandler(enabled = toolState.studyMode) { viewModel.setStudyMode(false) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/pdf")
@@ -559,8 +562,10 @@ fun PdfViewerScreen(
                                 }
                             }
                         },
-                        onToggleStudy = { viewModel.setStudyMode(!toolState.studyMode) },
-                        onHideAllTapes = viewModel::hideAllTapes,
+                        onOpenRecordings = {
+                            app.recorder.refresh()
+                            showRecordings = true
+                        },
                         onExport = {
                             val name = (document?.title ?: "document").replace(Regex("[\\\\/:*?\"<>|]"), "_")
                             exportLauncher.launch("$name-annotated.pdf")
@@ -589,10 +594,10 @@ fun PdfViewerScreen(
             }
 
             // Floating audio controller (Telegram recording or any audio playing on the phone).
-            if (!toolState.studyMode) AudioControllerOverlay(containerSize)
+            RecordingBarOverlay(containerSize)
 
             // Customizable quick tools, draggable anywhere.
-            if (toolState.quickBarVisible && !toolState.studyMode && quickSlots.isNotEmpty()) {
+            if (toolState.quickBarVisible && quickSlots.isNotEmpty()) {
                 QuickToolsBar(
                     slots = quickSlots,
                     toolState = toolState,
@@ -691,6 +696,19 @@ fun PdfViewerScreen(
                 } else null
             )
         }
+    }
+
+    if (showRecordings) {
+        RecordingsDialog(
+            recordings = savedRecordings,
+            currentPath = loadedRecording?.path,
+            onSelect = { info ->
+                app.recorder.play(info)
+                showRecordings = false
+            },
+            onDelete = { info -> app.recorder.delete(info) },
+            onDismiss = { showRecordings = false }
+        )
     }
 
     if (showGoTo && pageCount > 0) {

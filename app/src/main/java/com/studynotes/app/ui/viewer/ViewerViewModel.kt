@@ -51,11 +51,6 @@ class ViewerViewModel(
     private val _toolState = toolStateFlow
     val toolState: StateFlow<ToolState> = _toolState.asStateFlow()
 
-    init {
-        // Study mode is per reading session; everything else carries over from the previous file.
-        _toolState.update { it.copy(studyMode = false) }
-    }
-
     private val _revealedTapeIds = MutableStateFlow<Set<String>>(emptySet())
     val revealedTapeIds: StateFlow<Set<String>> = _revealedTapeIds.asStateFlow()
 
@@ -110,18 +105,8 @@ class ViewerViewModel(
         _toolState.update { it.copy(mode = mode) }
     }
 
-    /** Entering study mode hides every tape so the student can test themselves. */
-    fun setStudyMode(enabled: Boolean) {
-        _toolState.update { it.copy(studyMode = enabled) }
-        if (enabled) _revealedTapeIds.value = emptySet()
-    }
-
     fun toggleTapeReveal(tapeId: String) {
         _revealedTapeIds.update { if (tapeId in it) it - tapeId else it + tapeId }
-    }
-
-    fun hideAllTapes() {
-        _revealedTapeIds.value = emptySet()
     }
 
     // ---------- Editing ----------

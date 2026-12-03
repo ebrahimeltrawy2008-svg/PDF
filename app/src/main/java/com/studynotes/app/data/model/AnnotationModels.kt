@@ -111,6 +111,5 @@ data class ToolState(
     val palmRejection: Boolean = true,
     val zoomLocked: Boolean = false,
     val quickBarVisible: Boolean = true,
-    val tabsVisible: Boolean = true,
-    val studyMode: Boolean = false
+    val tabsVisible: Boolean = true
 )
