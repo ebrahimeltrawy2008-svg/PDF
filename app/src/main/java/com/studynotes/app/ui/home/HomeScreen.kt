@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DriveFileMove
@@ -55,6 +58,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
@@ -77,7 +81,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.studynotes.app.R
@@ -96,6 +102,7 @@ private sealed interface HomeDialog {
     data class RenameDocument(val document: DocumentEntity) : HomeDialog
     data class MoveFolder(val folder: FolderEntity) : HomeDialog
     data class MoveDocument(val document: DocumentEntity) : HomeDialog
+    data object MoveSelected : HomeDialog
     data class DeleteFolder(val folder: FolderEntity) : HomeDialog
     data class DeleteDocument(val document: DocumentEntity) : HomeDialog
 }
@@ -116,6 +123,7 @@ fun HomeScreen(
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
     val gridState = rememberLazyGridState()
     var dialog by remember { mutableStateOf<HomeDialog>(HomeDialog.None) }
+    val selection = remember { LibrarySelection() }
 
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
@@ -123,6 +131,14 @@ fun HomeScreen(
 
     BackHandler(enabled = state.isSearching || state.currentFolderId != null) {
         viewModel.onBack()
+    }
+
+    BackHandler(enabled = selection.selected.isNotEmpty() && !selection.carrying) {
+        selection.clear()
+    }
+
+    LaunchedEffect(state.isSearching) {
+        if (state.isSearching) selection.clear()
     }
 
     LaunchedEffect(viewModel) {
@@ -227,6 +243,27 @@ fun HomeScreen(
                 )
             }
 
+            AnimatedVisibility(visible = selection.selected.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { selection.clear() }) {
+                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.clear_selection))
+                    }
+                    Text(
+                        text = stringResource(R.string.selection_count, selection.selected.size),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = { dialog = HomeDialog.MoveSelected }) {
+                        Icon(Icons.Rounded.DriveFileMove, contentDescription = labelMove)
+                    }
+                }
+            }
+
             if (state.isImporting) {
                 LinearProgressIndicator(
                     modifier = Modifier
@@ -238,10 +275,24 @@ fun HomeScreen(
             if (state.isEmpty) {
                 EmptyState(isSearch = state.isSearching, modifier = Modifier.weight(1f))
             } else {
+              Box(Modifier.weight(1f)) {
                 LazyVerticalGrid(
                     columns = if (state.viewMode == ViewMode.GRID) GridCells.Adaptive(168.dp) else GridCells.Fixed(1),
                     state = gridState,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .let { base ->
+                            if (state.isSearching) base else base.librarySelectionGestures(
+                                gridState = gridState,
+                                selection = selection,
+                                onOpenFolder = { viewModel.openFolder(it) },
+                                onDrop = { folderId, overFolder ->
+                                    val dest = if (overFolder) folderId else state.currentFolderId
+                                    viewModel.moveDocuments(selection.selected.toList(), dest)
+                                    selection.clear()
+                                }
+                            )
+                        },
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 168.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -258,19 +309,24 @@ fun HomeScreen(
                                     dialog = HomeDialog.DeleteFolder(folder)
                                 }
                             )
+                            val folderOverlay = Modifier.selectionOverlay(
+                                selected = false,
+                                hovered = selection.carrying && selection.hoverFolderId == folder.id,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                             if (state.viewMode == ViewMode.GRID) {
                                 FolderGridCard(
                                     folder = folder,
                                     actions = actions,
                                     onClick = { viewModel.openFolder(folder.id) },
-                                    modifier = Modifier.animateItemPlacement()
+                                    modifier = folderOverlay
                                 )
                             } else {
                                 FolderListRow(
                                     folder = folder,
                                     actions = actions,
                                     onClick = { viewModel.openFolder(folder.id) },
-                                    modifier = Modifier.animateItemPlacement()
+                                    modifier = folderOverlay
                                 )
                             }
                         }
@@ -287,24 +343,61 @@ fun HomeScreen(
                                     dialog = HomeDialog.DeleteDocument(document)
                                 }
                             )
+                            val docOverlay = Modifier.selectionOverlay(
+                                selected = document.id in selection.selected,
+                                hovered = false,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                             if (state.viewMode == ViewMode.GRID) {
                                 DocumentGridCard(
                                     document = document,
                                     actions = actions,
-                                    onClick = { onOpenDocument(document.id) },
-                                    modifier = Modifier.animateItemPlacement()
+                                    onClick = {
+                                        if (selection.selected.isNotEmpty()) selection.toggle(document.id)
+                                        else onOpenDocument(document.id)
+                                    },
+                                    modifier = docOverlay
                                 )
                             } else {
                                 DocumentListRow(
                                     document = document,
                                     actions = actions,
-                                    onClick = { onOpenDocument(document.id) },
-                                    modifier = Modifier.animateItemPlacement()
+                                    onClick = {
+                                        if (selection.selected.isNotEmpty()) selection.toggle(document.id)
+                                        else onOpenDocument(document.id)
+                                    },
+                                    modifier = docOverlay
                                 )
                             }
                         }
                     }
                 }
+                if (selection.carrying) {
+                    Surface(
+                        modifier = Modifier.offset {
+                            IntOffset(
+                                selection.pointer.x.roundToInt() - 40.dp.roundToPx(),
+                                selection.pointer.y.roundToInt() - 90.dp.roundToPx()
+                            )
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        shadowElevation = 8.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.DriveFileMove, contentDescription = null)
+                            Text(
+                                text = " ${selection.selected.size}",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                    }
+                }
+              }
             }
         }
     }
@@ -361,6 +454,17 @@ fun HomeScreen(
             onDismiss = { dialog = HomeDialog.None },
             onSelect = { target ->
                 viewModel.moveDocument(current.document.id, target)
+                dialog = HomeDialog.None
+            }
+        )
+        HomeDialog.MoveSelected -> MoveDialog(
+            folders = allFolders,
+            disabledIds = emptySet(),
+            currentParentId = state.currentFolderId,
+            onDismiss = { dialog = HomeDialog.None },
+            onSelect = { target ->
+                viewModel.moveDocuments(selection.selected.toList(), target)
+                selection.clear()
                 dialog = HomeDialog.None
             }
         )

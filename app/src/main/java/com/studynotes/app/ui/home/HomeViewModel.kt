@@ -212,6 +212,14 @@ class HomeViewModel(
         }
     }
 
+    fun moveDocuments(ids: List<Long>, folderId: Long?) {
+        viewModelScope.launch {
+            var failed = false
+            ids.forEach { if (!repository.moveDocument(it, folderId)) failed = true }
+            if (failed) eventChannel.trySend(HomeEvent.InvalidMove)
+        }
+    }
+
     fun deleteDocument(id: Long) {
         viewModelScope.launch { repository.deleteDocument(id) }
     }
