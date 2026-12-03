@@ -20,6 +20,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.withTimeoutOrNull
 
+/** Set to false to turn off the card move animation (it was suspected of causing gaps/overlap). */
+const val AnimateLibraryItems = true
+
+/** Value of LibrarySelection.hoverFolderId while the carried files hover over the "parent folder" strip. */
+const val UpTargetId = -1L
+
 /** Selection and drag state of the library grid. Only documents can be selected. */
 class LibrarySelection {
     var selected by mutableStateOf<Set<Long>>(emptySet())
@@ -69,9 +75,15 @@ fun Modifier.selectionOverlay(selected: Boolean, hovered: Boolean, color: Color)
 fun Modifier.librarySelectionGestures(
     gridState: LazyGridState,
     selection: LibrarySelection,
+    parentEnabled: Boolean,
+    onOpenParent: () -> Unit,
+    onDropParent: () -> Unit,
     onOpenFolder: (Long) -> Unit,
     onDrop: (folderId: Long?, overFolder: Boolean) -> Unit
 ): Modifier {
+    val upEnabled by rememberUpdatedState(parentEnabled)
+    val openParent by rememberUpdatedState(onOpenParent)
+    val dropParent by rememberUpdatedState(onDropParent)
     val openFolder by rememberUpdatedState(onOpenFolder)
     val drop by rememberUpdatedState(onDrop)
     return pointerInput(gridState, selection) {
@@ -121,8 +133,12 @@ fun Modifier.librarySelectionGestures(
 
                     if (released) {
                         if (carry) {
-                            val folderId = key.folderId()
-                            drop(folderId, folderId != null)
+                            if (upEnabled && pos.y < 0f) {
+                                dropParent()
+                            } else {
+                                val folderId = key.folderId()
+                                drop(folderId, folderId != null)
+                            }
                         }
                         break
                     }
@@ -138,17 +154,19 @@ fun Modifier.librarySelectionGestures(
 
                     if (carry) {
                         val now = SystemClock.uptimeMillis()
-                        val folderId = key.folderId()
+                        // Above the grid (where the parent folder strip sits) counts as the parent folder.
+                        val overUp = upEnabled && pos.y < 0f
+                        val folderId = if (overUp) UpTargetId else key.folderId()
                         if (folderId != hoverKey) {
                             hoverKey = folderId
                             hoverSince = now
                         }
                         selection.hoverFolderId = folderId
                         if (folderId != null && now >= cooldownUntil && now - hoverSince >= 700L) {
-                            openFolder(folderId)
+                            if (folderId == UpTargetId) openParent() else openFolder(folderId)
                             hoverKey = null
                             selection.hoverFolderId = null
-                            cooldownUntil = now + 600L
+                            cooldownUntil = now + 700L
                         }
                     } else {
                         val id = key.docId()

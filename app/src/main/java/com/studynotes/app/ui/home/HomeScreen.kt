@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -272,6 +272,39 @@ fun HomeScreen(
                 )
             }
 
+            AnimatedVisibility(
+                visible = selection.selected.isNotEmpty() && state.currentFolderId != null && !state.isSearching
+            ) {
+                val parent = state.breadcrumbs.dropLast(1).lastOrNull()
+                val hot = selection.carrying && selection.hoverFolderId == UpTargetId
+                Surface(
+                    onClick = {
+                        viewModel.moveDocuments(selection.selected.toList(), parent?.id)
+                        selection.clear()
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (hot) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
+                        Text(
+                            text = parent?.name ?: stringResource(R.string.breadcrumb_home),
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    }
+                }
+            }
+
             if (state.isEmpty) {
                 EmptyState(isSearch = state.isSearching, modifier = Modifier.weight(1f))
             } else {
@@ -285,6 +318,17 @@ fun HomeScreen(
                             if (state.isSearching) base else base.librarySelectionGestures(
                                 gridState = gridState,
                                 selection = selection,
+                                parentEnabled = state.currentFolderId != null,
+                                onOpenParent = {
+                                    viewModel.openFolder(state.breadcrumbs.dropLast(1).lastOrNull()?.id)
+                                },
+                                onDropParent = {
+                                    viewModel.moveDocuments(
+                                        selection.selected.toList(),
+                                        state.breadcrumbs.dropLast(1).lastOrNull()?.id
+                                    )
+                                    selection.clear()
+                                },
                                 onOpenFolder = { viewModel.openFolder(it) },
                                 onDrop = { folderId, overFolder ->
                                     val dest = if (overFolder) folderId else state.currentFolderId
@@ -309,7 +353,7 @@ fun HomeScreen(
                                     dialog = HomeDialog.DeleteFolder(folder)
                                 }
                             )
-                            val folderOverlay = Modifier.selectionOverlay(
+                            val folderOverlay = (if (AnimateLibraryItems) Modifier.animateItemPlacement() else Modifier).selectionOverlay(
                                 selected = false,
                                 hovered = selection.carrying && selection.hoverFolderId == folder.id,
                                 color = MaterialTheme.colorScheme.primary
@@ -343,7 +387,7 @@ fun HomeScreen(
                                     dialog = HomeDialog.DeleteDocument(document)
                                 }
                             )
-                            val docOverlay = Modifier.selectionOverlay(
+                            val docOverlay = (if (AnimateLibraryItems) Modifier.animateItemPlacement() else Modifier).selectionOverlay(
                                 selected = document.id in selection.selected,
                                 hovered = false,
                                 color = MaterialTheme.colorScheme.primary
@@ -374,7 +418,7 @@ fun HomeScreen(
                 }
                 if (selection.carrying) {
                     Surface(
-                        modifier = Modifier.offset {
+                        modifier = Modifier.absoluteOffset {
                             IntOffset(
                                 selection.pointer.x.roundToInt() - 40.dp.roundToPx(),
                                 selection.pointer.y.roundToInt() - 90.dp.roundToPx()
