@@ -21,6 +21,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +48,12 @@ fun SettingsScreen(onBack: () -> Unit) {
     val allowZoomOut by settings.allowZoomOut.collectAsStateWithLifecycle(initialValue = false)
     val showQuick by settings.quickBarVisible.collectAsStateWithLifecycle(initialValue = true)
     val copyFiles by settings.copyFilesOnImport.collectAsStateWithLifecycle(initialValue = true)
+    val audioBar by settings.audioBarEnabled.collectAsStateWithLifecycle(initialValue = true)
+    val app = context.applicationContext as StudyNotesApp
+    var audioAccess by remember { mutableStateOf(app.audio.hasAccess()) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        audioAccess = app.audio.hasAccess()
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -113,6 +122,43 @@ fun SettingsScreen(onBack: () -> Unit) {
                 checked = allowZoomOut,
                 onCheckedChange = { scope.launch { settings.setAllowZoomOut(it) } }
             )
+
+            SwitchRow(
+                title = stringResource(R.string.settings_audio_bar),
+                description = stringResource(R.string.settings_audio_bar_desc),
+                checked = audioBar,
+                onCheckedChange = { scope.launch { settings.setAudioBarEnabled(it) } }
+            )
+            if (audioBar) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (audioAccess) R.string.settings_audio_access_on else R.string.settings_audio_access_off
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    androidx.compose.material3.TextButton(onClick = {
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    }) { Text(stringResource(R.string.settings_audio_access_open)) }
+                }
+                if (!audioAccess) {
+                    Text(
+                        text = stringResource(R.string.settings_audio_access_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    )
+                }
+            }
 
             SectionTitle(stringResource(R.string.settings_files))
             StorageOptionRow(

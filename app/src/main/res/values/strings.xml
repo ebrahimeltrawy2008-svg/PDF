@@ -148,4 +148,16 @@
     <string name="update_error_download">The download failed. Try again.</string>
     <string name="update_error_install">Couldn\'t open the installer</string>
     <string name="update_error_unknown">Something went wrong</string>
+    <string name="settings_audio_bar">Audio controller</string>
+    <string name="settings_audio_bar_desc">A small floating bar over the PDF to control the audio playing on the phone (a Telegram recording, for example)</string>
+    <string name="settings_audio_access_on">Notification access: allowed</string>
+    <string name="settings_audio_access_off">Notification access: not allowed yet</string>
+    <string name="settings_audio_access_open">Open</string>
+    <string name="settings_audio_access_note">Turn on StudyNotes in the list so the bar can see the playing audio. No notification is read. If Android says the setting is restricted: open Settings > Apps > StudyNotes, tap the three dots, choose "Allow restricted settings", then try again.</string>
+    <string name="audio_bar_default_title">Audio</string>
+    <string name="audio_bar_play">Play</string>
+    <string name="audio_bar_pause">Pause</string>
+    <string name="audio_bar_back_10">Back 10 seconds</string>
+    <string name="audio_bar_forward_10">Forward 10 seconds</string>
+    <string name="audio_bar_minimize">Minimize</string>
 </resources>

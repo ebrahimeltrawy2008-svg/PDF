@@ -46,6 +46,9 @@ class SettingsRepository(context: Context) {
         val ALLOW_ZOOM_OUT = booleanPreferencesKey("allow_zoom_out")
         val COPY_FILES = booleanPreferencesKey("copy_files_on_import")
         val TOOL_STATE = stringPreferencesKey("tool_state")
+        val AUDIO_BAR = booleanPreferencesKey("audio_bar_enabled")
+        val AUDIO_X = floatPreferencesKey("audio_bar_x")
+        val AUDIO_Y = floatPreferencesKey("audio_bar_y")
     }
 
     private val data = store.data.catch { e ->
@@ -103,6 +106,22 @@ class SettingsRepository(context: Context) {
 
     suspend fun setToolSettings(state: ToolState) {
         store.edit { it[Keys.TOOL_STATE] = gson.toJson(SavedToolSettings.fromToolState(state)) }
+    }
+
+    /** The floating audio controller over the PDF (needs notification access to find the playing audio). */
+    val audioBarEnabled: Flow<Boolean> = data.map { prefs -> prefs[Keys.AUDIO_BAR] ?: true }.distinctUntilChanged()
+
+    suspend fun setAudioBarEnabled(enabled: Boolean) {
+        store.edit { it[Keys.AUDIO_BAR] = enabled }
+    }
+
+    /** Position of the audio bar as fractions (0..1) of the free screen area. */
+    val audioBarPosition: Flow<Pair<Float, Float>> = data.map { prefs ->
+        (prefs[Keys.AUDIO_X] ?: 0.5f) to (prefs[Keys.AUDIO_Y] ?: 0.12f)
+    }.distinctUntilChanged()
+
+    suspend fun setAudioBarPosition(x: Float, y: Float) {
+        store.edit { it[Keys.AUDIO_X] = x; it[Keys.AUDIO_Y] = y }
     }
 
     val showFileTabs: Flow<Boolean> = data.map { prefs -> prefs[Keys.SHOW_TABS] ?: true }.distinctUntilChanged()

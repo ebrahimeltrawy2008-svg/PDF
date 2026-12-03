@@ -588,6 +588,9 @@ fun PdfViewerScreen(
                 }
             }
 
+            // Floating audio controller (Telegram recording or any audio playing on the phone).
+            if (!toolState.studyMode) AudioControllerOverlay(containerSize)
+
             // Customizable quick tools, draggable anywhere.
             if (toolState.quickBarVisible && !toolState.studyMode && quickSlots.isNotEmpty()) {
                 QuickToolsBar(
