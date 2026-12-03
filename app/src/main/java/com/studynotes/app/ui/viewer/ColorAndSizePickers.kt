@@ -196,7 +196,13 @@ internal fun ColorShadePopup(
         onPick((a shl 24) or rgb)
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = {
+            // Tapping outside (or Back) saves, same as Done.
+            onDone(rgb)
+            onDismiss()
+        }
+    ) {
         Surface(
             shape = RoundedCornerShape(26.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,

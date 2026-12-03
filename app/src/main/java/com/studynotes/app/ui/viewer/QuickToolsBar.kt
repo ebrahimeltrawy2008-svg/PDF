@@ -207,8 +207,14 @@ fun QuickSlotDialog(
     val opacityTool = hasOpacity(tool)
     val alpha = ((color ushr 24) and 0xFF) / 255f
 
+    // Same as the Save button. Also used when the dialog is closed by tapping outside or Back.
+    val saveAndClose = {
+        if (paletteKey != null && (color and 0xFFFFFF) != (slot.colorArgb and 0xFFFFFF)) recentState.add(color)
+        onSave(QuickSlot(tool, color, size))
+    }
+
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = saveAndClose,
         title = { Text(stringResource(R.string.quick_customize)) },
         text = {
             Column(
@@ -314,11 +320,8 @@ fun QuickSlotDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                // Recent colors change only on save.
-                if (paletteKey != null && (color and 0xFFFFFF) != (slot.colorArgb and 0xFFFFFF)) recentState.add(color)
-                onSave(QuickSlot(tool, color, size))
-            }) { Text(stringResource(R.string.save)) }
+            // Nothing is saved while editing; only Save or closing the dialog outside saves.
+            TextButton(onClick = saveAndClose) { Text(stringResource(R.string.save)) }
         },
         dismissButton = {
             Row {
