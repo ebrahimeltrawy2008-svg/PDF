@@ -1,0 +1,221 @@
+name: Unpack incoming zips
+
+# Runs when a zip is uploaded into the incoming/ folder on main.
+# Unpacks it at the repo root (only inside app/), commits, deletes the zip,
+# then starts the existing build workflow.
+
+on:
+  push:
+    branches: ["main"]
+    paths: ["incoming/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # push the unpack commit
+  actions: write    # start build.yml via workflow_dispatch
+
+concurrency:
+  group: unpack-incoming
+  cancel-in-progress: false
+
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate and unpack zips
+        run: |
+          cat > /tmp/unpack_incoming.py <<'UNPACK_SCRIPT_EOF'
+          #!/usr/bin/env python3
+          """Unpack zips from incoming/ into the repo, writing only inside an allowlist.
+
+          Runs in the checked-out repo root (GitHub Actions, ubuntu-latest).
+          Exit 0 = nothing to do or everything unpacked; exit 1 = refused, repo untouched.
+          """
+          import os
+          import shutil
+          import sys
+          import zipfile
+
+          REPO_ROOT = os.path.realpath(os.getcwd())
+          INCOMING_DIR = "incoming"
+
+          # A zip entry may only write under these top-level folders.
+          ALLOWED_TOP_DIRS = {"app"}
+          # These path components are forbidden anywhere in an entry path.
+          DENIED_COMPONENTS = {".git", ".github"}
+          # These file names / types are forbidden anywhere.
+          DENIED_BASENAMES = {"local.properties"}
+          DENIED_SUFFIXES = (".keystore", ".jks")
+
+          MAX_ENTRIES_PER_ZIP = 2000
+          MAX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024  # 200 MB per zip
+
+
+          def die(msg):
+              print(f"::error::{msg}", flush=True)
+              sys.exit(1)
+
+
+          def note(msg):
+              print(msg, flush=True)
+
+
+          def clean_parts(raw_name):
+              """Split a zip entry name into safe relative path components, or die."""
+              if not raw_name:
+                  die("zip entry with an empty name")
+              if "\x00" in raw_name:
+                  die(f"zip entry with NUL byte in name: {raw_name!r}")
+              if "\\" in raw_name:
+                  die(f"zip entry uses backslashes (ambiguous across tools): {raw_name!r}")
+              if raw_name.startswith("/"):
+                  die(f"absolute path in zip entry: {raw_name!r}")
+              if len(raw_name) >= 2 and raw_name[0].isalpha() and raw_name[1] == ":":
+                  die(f"absolute Windows path in zip entry: {raw_name!r}")
+              parts = []
+              for comp in raw_name.split("/"):
+                  if comp in ("", "."):
+                      continue
+                  if comp == "..":
+                      die(f"path traversal in zip entry: {raw_name!r}")
+                  parts.append(comp)
+              if not parts:
+                  die(f"zip entry resolves to no path: {raw_name!r}")
+              return parts
+
+
+          def strip_wrapper(entries):
+              """If every entry sits under one shared top folder, drop that folder."""
+              firsts = {parts[0] for _, parts in entries}
+              if len(firsts) == 1:
+                  (only,) = firsts
+                  if only not in ALLOWED_TOP_DIRS:
+                      stripped = [(info, parts[1:]) for info, parts in entries if len(parts) > 1]
+                      if stripped:
+                          note(f"all entries are inside top-level folder '{only}/'; stripping it")
+                          return stripped
+              return entries
+
+
+          def validate_file(label, raw_name, parts):
+              shown = "/".join(parts)
+              if parts[0] not in ALLOWED_TOP_DIRS:
+                  die(f"{label}: '{raw_name}' would write to '{shown}', outside the allowed "
+                      f"folders {sorted(ALLOWED_TOP_DIRS)}. Refusing the whole zip; nothing was changed.")
+              for comp in [c.lower() for c in parts]:
+                  if comp in DENIED_COMPONENTS:
+                      die(f"{label}: '{raw_name}' touches forbidden path component '{comp}'. Refusing.")
+              base = parts[-1].lower()
+              if base in DENIED_BASENAMES:
+                  die(f"{label}: '{raw_name}' is a forbidden file name. Refusing.")
+              if base.endswith(DENIED_SUFFIXES):
+                  die(f"{label}: '{raw_name}' is a forbidden file type. Refusing.")
+
+
+          def plan_zip(zip_path):
+              """Validate one zip completely. Return a list of (entry_name, parts) to extract."""
+              label = os.path.basename(zip_path)
+              try:
+                  zf = zipfile.ZipFile(zip_path)
+              except zipfile.BadZipFile:
+                  die(f"{label}: not a valid zip file")
+              with zf:
+                  infos = zf.infolist()
+                  if not infos:
+                      die(f"{label}: zip is empty")
+                  if len(infos) > MAX_ENTRIES_PER_ZIP:
+                      die(f"{label}: too many entries ({len(infos)})")
+                  entries = []
+                  for info in infos:
+                      parts = clean_parts(info.filename)
+                      mode = (info.external_attr >> 16) & 0o170000
+                      if mode and mode not in (0o100000, 0o040000):
+                          die(f"{label}: '{info.filename}' is not a regular file or directory. Refusing.")
+                      entries.append((info, parts))
+                  entries = strip_wrapper(entries)
+                  plan = []
+                  total = 0
+                  for info, parts in entries:
+                      if info.is_dir() or info.filename.endswith("/"):
+                          continue
+                      validate_file(label, info.filename, parts)
+                      total += info.file_size
+                      if total > MAX_UNCOMPRESSED_BYTES:
+                          die(f"{label}: uncompressed content is over {MAX_UNCOMPRESSED_BYTES} bytes")
+                      plan.append((info.filename, parts))
+                  if not plan:
+                      die(f"{label}: zip contains no files to unpack")
+                  return plan
+
+
+          def write_entry(zf, entry_name, parts):
+              target = os.path.join(REPO_ROOT, *parts)
+              real = os.path.realpath(target)
+              if not (real + os.sep).startswith(REPO_ROOT + os.sep):
+                  die(f"entry '{entry_name}' would land outside the repo: '{real}'. Refusing.")
+              os.makedirs(os.path.dirname(real), exist_ok=True)
+              with zf.open(entry_name) as src, open(real, "wb") as dst:
+                  shutil.copyfileobj(src, dst)
+
+
+          def main():
+              if not os.path.isdir(INCOMING_DIR):
+                  note(f"no {INCOMING_DIR}/ folder; nothing to do")
+                  return
+              zips = sorted(
+                  os.path.join(INCOMING_DIR, f)
+                  for f in os.listdir(INCOMING_DIR)
+                  if f.lower().endswith(".zip") and os.path.isfile(os.path.join(INCOMING_DIR, f))
+              )
+              if not zips:
+                  note(f"no zip files in {INCOMING_DIR}/; nothing to do")
+                  return
+              note(f"found {len(zips)} zip(s): " + ", ".join(os.path.basename(z) for z in zips))
+
+              # Pass 1: validate every zip fully before touching the working tree.
+              plans = [(z, plan_zip(z)) for z in zips]
+
+              # Pass 2: extract in filename order; a later zip overwrites an earlier one.
+              for z, plan in plans:
+                  with zipfile.ZipFile(z) as zf:
+                      for entry_name, parts in plan:
+                          write_entry(zf, entry_name, parts)
+                  note(f"{os.path.basename(z)}: unpacked {len(plan)} file(s):")
+                  for _, parts in plan:
+                      note(f"  + {'/'.join(parts)}")
+
+              # Pass 3: remove the zips only after every one unpacked cleanly.
+              for z, _ in plans:
+                  os.remove(z)
+              note("removed processed zip(s) from incoming/")
+
+
+          if __name__ == "__main__":
+              main()
+          UNPACK_SCRIPT_EOF
+          python3 /tmp/unpack_incoming.py
+
+      - name: Commit and push
+        id: commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            git commit -m "[skip ci] Unpack zips from incoming/"
+            git push origin "HEAD:${{ github.ref_name }}"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run the build workflow
+        if: steps.commit.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run build.yml --ref "${{ github.ref_name }}"
