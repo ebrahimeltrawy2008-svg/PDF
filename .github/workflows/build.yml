@@ -3,6 +3,7 @@ name: Android CI
 on:
   push:
     branches: [ "main", "master" ]
+    paths-ignore: [ "incoming/**" ]
   workflow_dispatch:
 
 # The last step creates a Release, so the token needs write access to the repository contents.
