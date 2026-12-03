@@ -15,6 +15,8 @@ import com.studynotes.app.data.model.defaultQuickSlots
 import com.studynotes.app.data.model.defaultPalettes
 import com.studynotes.app.data.model.MAX_QUICK_SLOTS
 import com.studynotes.app.data.model.defaultSizePresets
+import com.studynotes.app.data.model.EraserMode
+import com.studynotes.app.data.model.ToolState
 import com.studynotes.app.data.model.ViewMode
 import com.studynotes.app.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
@@ -43,6 +45,7 @@ class SettingsRepository(context: Context) {
         val OPEN_TABS = stringPreferencesKey("open_tabs")
         val ALLOW_ZOOM_OUT = booleanPreferencesKey("allow_zoom_out")
         val COPY_FILES = booleanPreferencesKey("copy_files_on_import")
+        val TOOL_STATE = stringPreferencesKey("tool_state")
     }
 
     private val data = store.data.catch { e ->
@@ -86,6 +89,21 @@ class SettingsRepository(context: Context) {
      * False: the app only remembers where the original file is, using less storage.
      */
     val copyFilesOnImport: Flow<Boolean> = data.map { prefs -> prefs[Keys.COPY_FILES] ?: true }.distinctUntilChanged()
+
+    /**
+     * Every tool's last color (opacity rides in the color's alpha channel), size and toggles,
+     * so they survive an app restart. Null until saved once. Older entries simply fall back to
+     * defaults for fields they don't know.
+     */
+    val toolSettings: Flow<ToolState?> = data.map { prefs ->
+        prefs[Keys.TOOL_STATE]?.let { json ->
+            runCatching { gson.fromJson(json, SavedToolSettings::class.java) }.getOrNull()?.toToolState()
+        }
+    }.distinctUntilChanged()
+
+    suspend fun setToolSettings(state: ToolState) {
+        store.edit { it[Keys.TOOL_STATE] = gson.toJson(SavedToolSettings.fromToolState(state)) }
+    }
 
     val showFileTabs: Flow<Boolean> = data.map { prefs -> prefs[Keys.SHOW_TABS] ?: true }.distinctUntilChanged()
 
@@ -234,5 +252,59 @@ class SettingsRepository(context: Context) {
     private companion object {
         const val MAX_TABS = 8
         const val MAX_RECENT_COLORS = 10
+    }
+}
+
+/** The parts of [ToolState] kept across restarts, all nullable so a missing field falls back to its default. */
+private data class SavedToolSettings(
+    val penColorArgb: Int? = null,
+    val penWidth: Float? = null,
+    val highlighterColorArgb: Int? = null,
+    val highlighterWidth: Float? = null,
+    val highlighterStraight: Boolean? = null,
+    val eraserMode: String? = null,
+    val eraserWidth: Float? = null,
+    val laserColorArgb: Int? = null,
+    val tapeColorArgb: Int? = null,
+    val tapeStriped: Boolean? = null,
+    val textColorArgb: Int? = null,
+    val textSize: Float? = null,
+    val palmRejection: Boolean? = null
+) {
+    fun toToolState(): ToolState {
+        val d = ToolState()
+        return d.copy(
+            penColorArgb = penColorArgb ?: d.penColorArgb,
+            penWidth = penWidth ?: d.penWidth,
+            highlighterColorArgb = highlighterColorArgb ?: d.highlighterColorArgb,
+            highlighterWidth = highlighterWidth ?: d.highlighterWidth,
+            highlighterStraight = highlighterStraight ?: d.highlighterStraight,
+            eraserMode = eraserMode?.let { runCatching { EraserMode.valueOf(it) }.getOrNull() } ?: d.eraserMode,
+            eraserWidth = eraserWidth ?: d.eraserWidth,
+            laserColorArgb = laserColorArgb ?: d.laserColorArgb,
+            tapeColorArgb = tapeColorArgb ?: d.tapeColorArgb,
+            tapeStriped = tapeStriped ?: d.tapeStriped,
+            textColorArgb = textColorArgb ?: d.textColorArgb,
+            textSize = textSize ?: d.textSize,
+            palmRejection = palmRejection ?: d.palmRejection
+        )
+    }
+
+    companion object {
+        fun fromToolState(s: ToolState) = SavedToolSettings(
+            penColorArgb = s.penColorArgb,
+            penWidth = s.penWidth,
+            highlighterColorArgb = s.highlighterColorArgb,
+            highlighterWidth = s.highlighterWidth,
+            highlighterStraight = s.highlighterStraight,
+            eraserMode = s.eraserMode.name,
+            eraserWidth = s.eraserWidth,
+            laserColorArgb = s.laserColorArgb,
+            tapeColorArgb = s.tapeColorArgb,
+            tapeStriped = s.tapeStriped,
+            textColorArgb = s.textColorArgb,
+            textSize = s.textSize,
+            palmRejection = s.palmRejection
+        )
     }
 }

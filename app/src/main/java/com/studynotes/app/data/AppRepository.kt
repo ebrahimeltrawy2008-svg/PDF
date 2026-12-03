@@ -126,7 +126,7 @@ class AppRepository(context: Context, db: AppDatabase) {
 
     /** Copies the PDF into the app's own storage and registers the copy, so the entry keeps
      * working when the original file is moved or deleted. */
-    private fun importAsCopy(uri: Uri, folderId: Long?): DocumentEntity {
+    private suspend fun importAsCopy(uri: Uri, folderId: Long?): DocumentEntity {
         val rawName = queryDisplayName(uri) ?: uri.lastPathSegment ?: "Untitled"
         val title = rawName.removeSuffix(".pdf").removeSuffix(".PDF").ifBlank { "Untitled" }
         val target = copyInto(importedDir(), uri)

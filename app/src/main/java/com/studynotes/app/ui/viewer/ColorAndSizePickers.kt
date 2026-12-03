@@ -52,6 +52,28 @@ private val paletteHues = listOf(
     0xFF9C27B0.toInt(), 0xFFE91E63.toInt()
 )
 
+/** Vivid highlighter hues, one column each: fully saturated colors only, no grays or muted tones. */
+private val vividHues = listOf(
+    0xFFFF1744.toInt(), 0xFFFF9100.toInt(), 0xFFFFFF00.toInt(), 0xFF76FF03.toInt(),
+    0xFF00FF66.toInt(), 0xFF00CFFF.toInt(), 0xFF2979FF.toInt(), 0xFF7C4DFF.toInt(),
+    0xFFD500F9.toInt(), 0xFFFF4DA6.toInt()
+)
+
+/**
+ * The highlighter's own palette rows: every hue in three strengths (soft, pure, deep).
+ * Unlike the regular palette there are no grays and no dark or washed-out shades.
+ */
+internal fun vividPaletteRows(): List<List<Int>> {
+    val white = 0xFFFFFFFF.toInt()
+    val black = 0xFF000000.toInt()
+    val mixes = listOf(
+        { c: Int -> ColorUtils.blendARGB(c, white, 0.35f) },
+        { c: Int -> c },
+        { c: Int -> ColorUtils.blendARGB(c, black, 0.15f) }
+    )
+    return mixes.map { mix -> vividHues.map(mix) }
+}
+
 /** Grays from white to black, shown as the top row of the full palette. */
 private val paletteGrays = listOf(
     0xFFFFFFFF.toInt(), 0xFFE0E0E0.toInt(), 0xFFBDBDBD.toInt(), 0xFF9E9E9E.toInt(),
@@ -128,6 +150,12 @@ internal fun FullColorGrid(selectedRgb: Int, onPick: (Int) -> Unit) {
     SwatchBlock(fullPaletteRows(), paletteHues.size, selectedRgb, onPick)
 }
 
+/** The highlighter palette: vivid swatches only, as one connected block. */
+@Composable
+internal fun VividColorGrid(selectedRgb: Int, onPick: (Int) -> Unit) {
+    SwatchBlock(vividPaletteRows(), vividHues.size, selectedRgb, onPick)
+}
+
 /** Ten plain basic colors in one connected row. */
 private val basicColors = listOf(
     0xFFFF0000.toInt(), 0xFFFF9800.toInt(), 0xFFFFEB3B.toInt(), 0xFF4CAF50.toInt(),
@@ -165,7 +193,8 @@ internal fun RecentColorsRow(selectedRgb: Int, onPick: (Int) -> Unit) {
 /**
  * Full palette opened by a long press on a color dot: the gray row, every hue from dark to light,
  * the last ten picked colors, and, when [opacity] is true, a transparency slider. Every change is
- * applied right away through [onPick].
+ * applied right away through [onPick]. Highlighters get their own palette of vivid colors only
+ * instead of the regular grid.
  * For highlighters a stored fully opaque value means "default highlighter strength".
  */
 @Composable
@@ -212,13 +241,21 @@ internal fun ColorShadePopup(
                 modifier = Modifier.padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                FullColorGrid(selectedRgb = rgb) { argb ->
-                    rgb = argb and 0xFFFFFF
-                    emit()
-                }
-                BasicColorsRow(selectedRgb = rgb) { argb ->
-                    rgb = argb and 0xFFFFFF
-                    emit()
+                if (highlighter) {
+                    // The highlighter has its own palette: vivid colors only.
+                    VividColorGrid(selectedRgb = rgb) { argb ->
+                        rgb = argb and 0xFFFFFF
+                        emit()
+                    }
+                } else {
+                    FullColorGrid(selectedRgb = rgb) { argb ->
+                        rgb = argb and 0xFFFFFF
+                        emit()
+                    }
+                    BasicColorsRow(selectedRgb = rgb) { argb ->
+                        rgb = argb and 0xFFFFFF
+                        emit()
+                    }
                 }
                 RecentColorsRow(selectedRgb = rgb) { argb ->
                     rgb = argb and 0xFFFFFF

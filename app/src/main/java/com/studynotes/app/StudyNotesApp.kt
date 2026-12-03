@@ -9,6 +9,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -22,6 +24,13 @@ class StudyNotesApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Tool colors (with opacity), sizes and toggles survive a restart: load the saved state,
+        // then keep saving it whenever something changes. Debounced so a slider drag does not
+        // write on every pixel; a change lands at most a third of a second after it is made.
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            settings.toolSettings.first()?.let { toolStateFlow.value = it }
+            toolStateFlow.drop(1).debounce(300L).collect { settings.setToolSettings(it) }
+        }
         // Older versions kept only a link to the original file. While copy mode is on, copy those
         // files into the app's own storage so they keep working when the original is moved or
         // deleted. Files whose original is gone keep their entry and are retried next start.

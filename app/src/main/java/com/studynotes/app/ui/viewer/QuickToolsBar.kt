@@ -246,11 +246,18 @@ fun QuickSlotDialog(
                     }
                 }
                 if (paletteKey != null && palette != null) {
-                    FullColorGrid(selectedRgb = color and 0xFFFFFF) { argb ->
-                        color = ((if (opacityTool) (alpha * 255f).roundToInt().coerceIn(1, 255) else 255) shl 24) or (argb and 0xFFFFFF)
-                    }
-                    BasicColorsRow(selectedRgb = color and 0xFFFFFF) { argb ->
-                        color = ((if (opacityTool) (alpha * 255f).roundToInt().coerceIn(1, 255) else 255) shl 24) or (argb and 0xFFFFFF)
+                    if (tool == ToolMode.HIGHLIGHTER) {
+                        // The highlighter has its own palette: vivid colors only.
+                        VividColorGrid(selectedRgb = color and 0xFFFFFF) { argb ->
+                            color = ((if (opacityTool) (alpha * 255f).roundToInt().coerceIn(1, 255) else 255) shl 24) or (argb and 0xFFFFFF)
+                        }
+                    } else {
+                        FullColorGrid(selectedRgb = color and 0xFFFFFF) { argb ->
+                            color = ((if (opacityTool) (alpha * 255f).roundToInt().coerceIn(1, 255) else 255) shl 24) or (argb and 0xFFFFFF)
+                        }
+                        BasicColorsRow(selectedRgb = color and 0xFFFFFF) { argb ->
+                            color = ((if (opacityTool) (alpha * 255f).roundToInt().coerceIn(1, 255) else 255) shl 24) or (argb and 0xFFFFFF)
+                        }
                     }
                     RecentColorsRow(selectedRgb = color and 0xFFFFFF) { argb ->
                         color = ((if (opacityTool) (alpha * 255f).roundToInt().coerceIn(1, 255) else 255) shl 24) or (argb and 0xFFFFFF)
