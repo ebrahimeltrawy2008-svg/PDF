@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -184,9 +185,11 @@ class HomeViewModel(
         val target = currentFolderId.value
         viewModelScope.launch {
             importing.value = true
+            // Read the storage preference once for the whole batch.
+            val copy = settings.copyFilesOnImport.first()
             try {
                 uris.forEach { uri ->
-                    repository.importPdf(uri, target)
+                    repository.importPdf(uri, target, copy)
                         .onSuccess { eventChannel.trySend(HomeEvent.Imported(it.title)) }
                         .onFailure { eventChannel.trySend(HomeEvent.ImportFailed(it.message)) }
                 }

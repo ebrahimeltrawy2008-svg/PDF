@@ -42,6 +42,7 @@ class SettingsRepository(context: Context) {
         val RECENT_COLORS = stringPreferencesKey("recent_colors")
         val OPEN_TABS = stringPreferencesKey("open_tabs")
         val ALLOW_ZOOM_OUT = booleanPreferencesKey("allow_zoom_out")
+        val COPY_FILES = booleanPreferencesKey("copy_files_on_import")
     }
 
     private val data = store.data.catch { e ->
@@ -78,6 +79,13 @@ class SettingsRepository(context: Context) {
 
     /** When true the page may be zoomed out below fit-width. Off keeps the page locked to fit-width. */
     val allowZoomOut: Flow<Boolean> = data.map { prefs -> prefs[Keys.ALLOW_ZOOM_OUT] ?: false }.distinctUntilChanged()
+
+    /**
+     * How a PDF brought into the library is stored. True (the default): the app keeps a full copy
+     * in its own storage, so the file keeps working when the original is moved or deleted.
+     * False: the app only remembers where the original file is, using less storage.
+     */
+    val copyFilesOnImport: Flow<Boolean> = data.map { prefs -> prefs[Keys.COPY_FILES] ?: true }.distinctUntilChanged()
 
     val showFileTabs: Flow<Boolean> = data.map { prefs -> prefs[Keys.SHOW_TABS] ?: true }.distinctUntilChanged()
 
@@ -158,6 +166,10 @@ class SettingsRepository(context: Context) {
 
     suspend fun setAllowZoomOut(allow: Boolean) {
         store.edit { it[Keys.ALLOW_ZOOM_OUT] = allow }
+    }
+
+    suspend fun setCopyFilesOnImport(copy: Boolean) {
+        store.edit { it[Keys.COPY_FILES] = copy }
     }
 
     suspend fun setShowFileTabs(show: Boolean) {

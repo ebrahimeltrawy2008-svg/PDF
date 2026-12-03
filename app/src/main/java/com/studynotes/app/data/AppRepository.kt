@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
+import java.util.UUID
 
 class AppRepository(context: Context, db: AppDatabase) {
 
@@ -93,30 +94,104 @@ class AppRepository(context: Context, db: AppDatabase) {
 
     suspend fun getDocument(id: Long): DocumentEntity? = documentDao.getById(id)
 
-    suspend fun importPdf(uri: Uri, folderId: Long?): Result<DocumentEntity> = withContext(Dispatchers.IO) {
+    suspend fun importPdf(uri: Uri, folderId: Long?, copy: Boolean): Result<DocumentEntity> = withContext(Dispatchers.IO) {
         runCatching {
-            try {
-                resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: SecurityException) {
-                // Provider does not offer persistable permissions; continue with the transient grant.
-            }
-            val pageCount = resolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                PdfRenderer(pfd).use { renderer -> renderer.pageCount }
-            } ?: throw IllegalStateException("Unable to open PDF")
-            if (pageCount <= 0) throw IllegalStateException("PDF has no pages")
+            if (copy) {
+                importAsCopy(uri, folderId)
+            } else {
+                try {
+                    resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (_: SecurityException) {
+                    // Provider does not offer persistable permissions; continue with the transient grant.
+                }
+                val pageCount = resolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    PdfRenderer(pfd).use { renderer -> renderer.pageCount }
+                } ?: throw IllegalStateException("Unable to open PDF")
+                if (pageCount <= 0) throw IllegalStateException("PDF has no pages")
 
-            val rawName = queryDisplayName(uri) ?: uri.lastPathSegment ?: "Untitled"
-            val title = rawName.removeSuffix(".pdf").removeSuffix(".PDF").ifBlank { "Untitled" }
+                val rawName = queryDisplayName(uri) ?: uri.lastPathSegment ?: "Untitled"
+                val title = rawName.removeSuffix(".pdf").removeSuffix(".PDF").ifBlank { "Untitled" }
+                val document = DocumentEntity(
+                    folderId = folderId,
+                    title = title,
+                    uriString = uri.toString(),
+                    fileSizeBytes = querySize(uri),
+                    pageCount = pageCount
+                )
+                val id = documentDao.insert(document)
+                document.copy(id = id)
+            }
+        }
+    }
+
+    /** Copies the PDF into the app's own storage and registers the copy, so the entry keeps
+     * working when the original file is moved or deleted. */
+    private fun importAsCopy(uri: Uri, folderId: Long?): DocumentEntity {
+        val rawName = queryDisplayName(uri) ?: uri.lastPathSegment ?: "Untitled"
+        val title = rawName.removeSuffix(".pdf").removeSuffix(".PDF").ifBlank { "Untitled" }
+        val target = copyInto(importedDir(), uri)
+        try {
+            val pageCount = ParcelFileDescriptor.open(target, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer -> renderer.pageCount }
+            }
+            if (pageCount <= 0) throw IllegalStateException("PDF has no pages")
             val document = DocumentEntity(
                 folderId = folderId,
                 title = title,
-                uriString = uri.toString(),
-                fileSizeBytes = querySize(uri),
+                uriString = Uri.fromFile(target).toString(),
+                fileSizeBytes = target.length(),
                 pageCount = pageCount
             )
             val id = documentDao.insert(document)
-            document.copy(id = id)
+            return document.copy(id = id)
+        } catch (e: Exception) {
+            target.delete()
+            throw e
         }
+    }
+
+    /** Copies the content behind [uri] into [dir] under a fresh unique name. */
+    private fun copyInto(dir: File, uri: Uri): File {
+        dir.mkdirs()
+        val target = File(dir, UUID.randomUUID().toString() + ".pdf")
+        try {
+            val input = resolver.openInputStream(uri) ?: throw IllegalStateException("Unable to open PDF")
+            input.use { src -> target.outputStream().use { out -> src.copyTo(out) } }
+        } catch (e: Exception) {
+            target.delete()
+            throw e
+        }
+        return target
+    }
+
+    /**
+     * Copies documents that still point at an outside uri (imported by reference in older versions)
+     * into the app's own storage and re-points their entries at the copies. A document whose
+     * original can no longer be opened keeps its old entry untouched, so nothing in the library
+     * is lost; it is retried on the next app start. Returns how many documents were migrated.
+     */
+    suspend fun migrateReferencedDocuments(): Int = withContext(Dispatchers.IO) {
+        val migratedUris = mutableListOf<String>()
+        documentDao.getAll().forEach { doc ->
+            val uri = Uri.parse(doc.uriString)
+            if (uri.scheme != "content") return@forEach
+            runCatching {
+                val target = copyInto(importedDir(), uri)
+                try {
+                    ParcelFileDescriptor.open(target, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                        PdfRenderer(pfd).use { renderer -> renderer.pageCount }
+                    }
+                } catch (e: Exception) {
+                    target.delete()
+                    throw e
+                }
+                documentDao.updateSource(doc.id, Uri.fromFile(target).toString(), target.length())
+                com.studynotes.app.pdf.PdfSourceCache.remove(doc.id)
+                migratedUris.add(doc.uriString)
+            }
+        }
+        releaseUnusedPermissions(migratedUris)
+        migratedUris.size
     }
 
     /**
@@ -126,7 +201,7 @@ class AppRepository(context: Context, db: AppDatabase) {
      */
     suspend fun importExternalPdf(uri: Uri): Result<DocumentEntity> = withContext(Dispatchers.IO) {
         runCatching {
-            val dir = File(appContext.filesDir, "opened").apply { mkdirs() }
+            val dir = openedDir().apply { mkdirs() }
             // The copy is named after the uri it came in on, so opening the same file a second time
             // finds the entry we already made instead of copying the whole PDF again.
             val target = File(dir, sourceKey(uri) + ".pdf")
@@ -166,13 +241,17 @@ class AppRepository(context: Context, db: AppDatabase) {
             .take(16)
             .joinToString("") { "%02x".format(it) }
 
+    private fun openedDir() = File(appContext.filesDir, "opened")
+
+    private fun importedDir() = File(appContext.filesDir, "imported")
+
     private fun deleteLocalCopies(uris: List<String>) {
-        val dir = File(appContext.filesDir, "opened")
+        val copyDirs = listOf(openedDir(), importedDir())
         uris.forEach { s ->
             val uri = Uri.parse(s)
             if (uri.scheme == "file") {
                 val f = File(uri.path ?: return@forEach)
-                if (f.parentFile == dir) f.delete()
+                if (f.parentFile in copyDirs) f.delete()
             }
         }
     }

@@ -115,6 +115,12 @@
     <string name="settings_file_tabs">File tabs</string>
     <string name="settings_file_tabs_desc">Show your recent files as tabs above the page</string>
     <string name="settings_quick_tools_desc">Show the floating bar with your quick tools</string>
+    <string name="settings_files">Files</string>
+    <string name="storage_mode_copy_title">Keep a copy inside the app</string>
+    <string name="storage_mode_copy_desc">The app saves a full copy of every file you open, share or import in its own storage. The file stays available even if the original is moved or deleted, but it uses more of your device storage.</string>
+    <string name="storage_mode_reference_title">Keep the original file only</string>
+    <string name="storage_mode_reference_desc">The app does not copy the file; it only remembers where the original is. This uses less storage, but if the original file is moved or deleted, it can no longer be opened from the app.</string>
+    <string name="storage_mode_note">Files that arrive from other apps (Open with or Share) are always copied, because the original is not guaranteed to stay available.</string>
     <string name="file_tabs">File tabs</string>
     <string name="close_tab">Close tab</string>
     <string name="opacity">Opacity</string>

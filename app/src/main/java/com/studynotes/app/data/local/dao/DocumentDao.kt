@@ -38,6 +38,10 @@ interface DocumentDao {
     @Query("UPDATE documents SET lastOpenedPage = :page, lastOpenedAt = :time WHERE id = :id")
     suspend fun updateLastOpened(id: Long, page: Int, time: Long)
 
+    /** Re-points a document at another file, e.g. after its content was copied into the app. */
+    @Query("UPDATE documents SET uriString = :uriString, fileSizeBytes = :sizeBytes WHERE id = :id")
+    suspend fun updateSource(id: Long, uriString: String, sizeBytes: Long)
+
     @Query("DELETE FROM documents WHERE id = :id")
     suspend fun delete(id: Long)
 }

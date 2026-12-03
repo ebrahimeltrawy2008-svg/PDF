@@ -44,6 +44,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     val showTabs by settings.showFileTabs.collectAsStateWithLifecycle(initialValue = true)
     val allowZoomOut by settings.allowZoomOut.collectAsStateWithLifecycle(initialValue = false)
     val showQuick by settings.quickBarVisible.collectAsStateWithLifecycle(initialValue = true)
+    val copyFiles by settings.copyFilesOnImport.collectAsStateWithLifecycle(initialValue = true)
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -113,6 +114,26 @@ fun SettingsScreen(onBack: () -> Unit) {
                 onCheckedChange = { scope.launch { settings.setAllowZoomOut(it) } }
             )
 
+            SectionTitle(stringResource(R.string.settings_files))
+            StorageOptionRow(
+                title = stringResource(R.string.storage_mode_copy_title),
+                description = stringResource(R.string.storage_mode_copy_desc),
+                selected = copyFiles,
+                onClick = { scope.launch { settings.setCopyFilesOnImport(true) } }
+            )
+            StorageOptionRow(
+                title = stringResource(R.string.storage_mode_reference_title),
+                description = stringResource(R.string.storage_mode_reference_desc),
+                selected = !copyFiles,
+                onClick = { scope.launch { settings.setCopyFilesOnImport(false) } }
+            )
+            Text(
+                text = stringResource(R.string.storage_mode_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 4.dp)
+            )
+
             // Updater: installed version, "check for update", download and install.
             UpdateSection()
         }
@@ -127,6 +148,32 @@ private fun SectionTitle(text: String) {
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)
     )
+}
+
+@Composable
+private fun StorageOptionRow(
+    title: String,
+    description: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Column(Modifier.padding(start = 12.dp)) {
+            Text(text = title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
 }
 
 @Composable

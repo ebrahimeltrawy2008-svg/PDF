@@ -119,6 +119,12 @@
     <string name="settings_file_tabs">علامات تبويب الملفات</string>
     <string name="settings_file_tabs_desc">اعرض ملفاتك الأخيرة كعلامات تبويب أعلى الصفحة</string>
     <string name="settings_quick_tools_desc">اعرض الشريط العائم الذي يحتوي على أدواتك السريعة</string>
+    <string name="settings_files">الملفات</string>
+    <string name="storage_mode_copy_title">الاحتفاظ بنسخة داخل التطبيق</string>
+    <string name="storage_mode_copy_desc">يحفظ التطبيق نسخة كاملة من كل ملف تفتحه أو تشاركه أو تستورده في مساحته الخاصة. يبقى الملف متاحًا حتى إذا نُقل الملف الأصلي أو حُذف، لكن ذلك يشغل مساحة أكبر من ذاكرة الجهاز.</string>
+    <string name="storage_mode_reference_title">الاكتفاء بالملف الأصلي</string>
+    <string name="storage_mode_reference_desc">لا ينسخ التطبيق الملف، بل يحتفظ بموضع الملف الأصلي فقط. يشغل ذلك مساحة أقل من الذاكرة، لكن نقل الملف الأصلي أو حذفه يجعل فتحه من داخل التطبيق غير ممكن.</string>
+    <string name="storage_mode_note">الملفات التي تصل من تطبيقات أخرى (فتح باستخدام أو مشاركة) تُنسخ دائمًا، لأن بقاء الملف الأصلي غير مضمون.</string>
     <string name="file_tabs">علامات تبويب الملفات</string>
     <string name="close_tab">إغلاق التبويب</string>
     <string name="opacity">الشفافية</string>

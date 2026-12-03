@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -65,7 +64,6 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,15 +74,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -420,32 +416,44 @@ fun HomeScreen(
                     }
                 }
                 if (selection.carrying) {
-                  // Pointer coordinates are physical (left origin), so lay the chip out left-to-right even in Arabic.
-                  CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Surface(
-                        modifier = Modifier.absoluteOffset {
-                            IntOffset(
-                                selection.pointer.x.roundToInt() - 40.dp.roundToPx(),
-                                selection.pointer.y.roundToInt() - 90.dp.roundToPx()
-                            )
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        shadowElevation = 8.dp
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Rounded.DriveFileMove, contentDescription = null)
-                            Text(
-                                text = " ${selection.selected.size}",
-                                style = MaterialTheme.typography.titleMedium
-                            )
+                  // The chip sits in a container that fills the whole box, so the parent's
+                  // right-to-left alignment cannot move it, and is placed at the exact pointer
+                  // position with place() (physical, left-origin coordinates, unaffected by
+                  // layout direction), clamped so it stays on screen near the edges.
+                  Layout(
+                        content = {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                shadowElevation = 8.dp
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.DriveFileMove, contentDescription = null)
+                                    Text(
+                                        text = " ${selection.selected.size}",
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                }
+                            }
+                        }
+                    ) { measurables, constraints ->
+                        val chip = measurables.first().measure(constraints.copy(minWidth = 0, minHeight = 0))
+                        val width = constraints.maxWidth
+                        val height = constraints.maxHeight
+                        val xOffset = 40.dp.roundToPx()
+                        val yOffset = 90.dp.roundToPx()
+                        layout(width, height) {
+                            val maxX = (width - chip.width).coerceAtLeast(0)
+                            val maxY = (height - chip.height).coerceAtLeast(0)
+                            val x = (selection.pointer.x - xOffset).roundToInt().coerceIn(0, maxX)
+                            val y = (selection.pointer.y - yOffset).roundToInt().coerceIn(0, maxY)
+                            chip.place(x, y)
                         }
                     }
-                  }
                 }
               }
             }
