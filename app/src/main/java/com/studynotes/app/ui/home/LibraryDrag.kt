@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Set to false to turn off the card move animation (it was suspected of causing gaps/overlap). */
-const val AnimateLibraryItems = true
+const val AnimateLibraryItems = false
 
 /** Value of LibrarySelection.hoverFolderId while the carried files hover over the "parent folder" strip. */
 const val UpTargetId = -1L
