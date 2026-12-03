@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Study Notes</string>
+    <string name="app_name">TNotes</string>
     <string name="home_title">My Library</string>
     <string name="search_hint">Search folders and PDFs</string>
     <string name="clear_search">Clear search</string>
@@ -134,7 +134,7 @@
     <string name="update_downloading">Downloading… %1$d%%</string>
     <string name="update_install">Install update</string>
     <string name="update_allow_install">Allow installs</string>
-    <string name="update_allow_install_desc">Android needs your permission before it can install this update. Tap the button, then allow “Study Notes”.</string>
+    <string name="update_allow_install_desc">Android needs your permission before it can install this update. Tap the button, then allow “TNotes”.</string>
     <string name="update_retry">Try again</string>
     <string name="update_error_no_release">There is no published release on GitHub yet</string>
     <string name="update_error_no_apk">The release has no APK file attached</string>

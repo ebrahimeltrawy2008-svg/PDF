@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">دفتر المذاكرة</string>
+    <string name="app_name">TNotes</string>
     <string name="home_title">مكتبتي</string>
     <string name="search_hint">ابحث في المجلدات وملفات PDF</string>
     <string name="clear_search">مسح البحث</string>
@@ -138,7 +138,7 @@
     <string name="update_downloading">جارٍ التحميل… %1$d%%</string>
     <string name="update_install">تثبيت التحديث</string>
     <string name="update_allow_install">السماح بالتثبيت</string>
-    <string name="update_allow_install_desc">أندرويد يحتاج إذنك قبل تثبيت التحديث. اضغط الزر ثم اسمح بتثبيت «دفتر المذاكرة».</string>
+    <string name="update_allow_install_desc">أندرويد يحتاج إذنك قبل تثبيت التحديث. اضغط الزر ثم اسمح بتثبيت «TNotes».</string>
     <string name="update_retry">إعادة المحاولة</string>
     <string name="update_error_no_release">لا يوجد إصدار منشور على GitHub بعد</string>
     <string name="update_error_no_apk">الإصدار لا يحتوي على ملف APK</string>
