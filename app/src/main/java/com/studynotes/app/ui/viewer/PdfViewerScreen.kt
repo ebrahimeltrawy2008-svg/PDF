@@ -674,8 +674,18 @@ fun PdfViewerScreen(
                     val list = quickSlots.toMutableList()
                     list[index] = updated
                     scope.launch { settings.setQuickSlots(list) }
+                    // Keep the edited tool selected, so it does not need another tap after saving.
+                    viewModel.updateTool { it.withSlot(updated) }
                     editingSlot = null
-                }
+                },
+                onDelete = if (quickSlots.size > 1) {
+                    {
+                        val list = quickSlots.toMutableList()
+                        list.removeAt(index)
+                        scope.launch { settings.setQuickSlots(list) }
+                        editingSlot = null
+                    }
+                } else null
             )
         }
     }

@@ -951,8 +951,11 @@ private fun ColorDots(
                 if (baseRgb != null && (argb and 0xFFFFFF) != baseRgb && index < palette.size) {
                     // A different color from the full palette replaces this dot.
                     paletteState.update(paletteKey, index, argb or (0xFF shl 24))
-                    recentState.add(argb)
                 }
+            },
+            onDone = { argb ->
+                // Recent colors change only when the user confirms with Done.
+                if (baseRgb != null && (argb and 0xFFFFFF) != baseRgb) recentState.add(argb)
             }
         )
     }

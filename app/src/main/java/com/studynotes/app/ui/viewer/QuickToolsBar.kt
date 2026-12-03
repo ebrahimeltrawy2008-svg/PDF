@@ -177,7 +177,8 @@ fun QuickSlotDialog(
     slot: QuickSlot,
     currentTool: QuickSlot,
     onDismiss: () -> Unit,
-    onSave: (QuickSlot) -> Unit
+    onSave: (QuickSlot) -> Unit,
+    onDelete: (() -> Unit)? = null
 ) {
     var tool by remember { mutableStateOf(slot.tool) }
     var color by remember { mutableIntStateOf(slot.colorArgb) }
@@ -241,7 +242,9 @@ fun QuickSlotDialog(
                 if (paletteKey != null && palette != null) {
                     FullColorGrid(selectedRgb = color and 0xFFFFFF) { argb ->
                         color = ((if (opacityTool) (alpha * 255f).roundToInt().coerceIn(1, 255) else 255) shl 24) or (argb and 0xFFFFFF)
-                        recentState.add(argb)
+                    }
+                    BasicColorsRow(selectedRgb = color and 0xFFFFFF) { argb ->
+                        color = ((if (opacityTool) (alpha * 255f).roundToInt().coerceIn(1, 255) else 255) shl 24) or (argb and 0xFFFFFF)
                     }
                     RecentColorsRow(selectedRgb = color and 0xFFFFFF) { argb ->
                         color = ((if (opacityTool) (alpha * 255f).roundToInt().coerceIn(1, 255) else 255) shl 24) or (argb and 0xFFFFFF)
@@ -311,10 +314,19 @@ fun QuickSlotDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(QuickSlot(tool, color, size)) }) { Text(stringResource(R.string.save)) }
+            TextButton(onClick = {
+                // Recent colors change only on save.
+                if (paletteKey != null && (color and 0xFFFFFF) != (slot.colorArgb and 0xFFFFFF)) recentState.add(color)
+                onSave(QuickSlot(tool, color, size))
+            }) { Text(stringResource(R.string.save)) }
         },
         dismissButton = {
             Row {
+                if (onDelete != null) {
+                    TextButton(onClick = onDelete) {
+                        Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                    }
+                }
                 TextButton(onClick = { onSave(currentTool) }) { Text(stringResource(R.string.quick_use_current)) }
                 TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
             }
