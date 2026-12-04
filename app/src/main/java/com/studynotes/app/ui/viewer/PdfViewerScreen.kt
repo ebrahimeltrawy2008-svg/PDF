@@ -707,6 +707,7 @@ fun PdfViewerScreen(
                 showRecordings = false
             },
             onDelete = { info -> app.recorder.delete(info) },
+            onRename = { info, name -> app.recorder.rename(info, name) },
             onDismiss = { showRecordings = false }
         )
     }

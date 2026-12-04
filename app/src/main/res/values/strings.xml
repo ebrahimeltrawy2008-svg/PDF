@@ -160,6 +160,10 @@
     <string name="recordings_deleted_today">Deleted today</string>
     <string name="recordings_current">loaded</string>
     <string name="recordings_delete">Delete</string>
+    <string name="recordings_rename">Rename</string>
+    <string name="recordings_rename_title">Rename recording</string>
+    <string name="recordings_rename_save">Save</string>
+    <string name="recordings_rename_cancel">Cancel</string>
     <string name="recordings_close">Close</string>
     <string name="settings_recording_loaded">Recording: %1$s</string>
     <string name="settings_recording_none">No recording yet. Share one from Telegram or the recorder and pick TNotes.</string>

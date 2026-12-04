@@ -164,9 +164,13 @@
     <string name="recordings_deleted_today">سيُحذف اليوم</string>
     <string name="recordings_current">محمّل</string>
     <string name="recordings_delete">حذف</string>
+    <string name="recordings_rename">إعادة تسمية</string>
+    <string name="recordings_rename_title">إعادة تسمية التسجيل</string>
+    <string name="recordings_rename_save">حفظ</string>
+    <string name="recordings_rename_cancel">إلغاء</string>
     <string name="recordings_close">إغلاق</string>
     <string name="settings_recording_loaded">التسجيل: %1$s</string>
-    <string name="settings_recording_none">مفيش تسجيل لسه. شارك تسجيل من تليجرام أو المسجل واختار TNotes.</string>
+    <string name="settings_recording_none">لا يوجد تسجيل بعد. شارك تسجيلًا من تليجرام أو من تطبيق المسجل ثم اختر TNotes.</string>
     <string name="settings_recordings_count">%1$d محفوظ. يُحذف كل تسجيل بعد 10 أيام من مشاركته.</string>
     <string name="toast_recording_added">تمت إضافة التسجيل: %1$s</string>
     <string name="toast_recording_failed">تعذّر فتح هذا التسجيل</string>

@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,6 +52,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -71,13 +74,18 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.studynotes.app.R
 import com.studynotes.app.StudyNotesApp
 import com.studynotes.app.media.RecordingInfo
 import com.studynotes.app.media.RecordingPlayer
 import com.studynotes.app.media.RecordingState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -310,8 +318,20 @@ fun RecordingsDialog(
     currentPath: String?,
     onSelect: (RecordingInfo) -> Unit,
     onDelete: (RecordingInfo) -> Unit,
+    onRename: (RecordingInfo, String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var renaming by remember { mutableStateOf<RecordingInfo?>(null) }
+    renaming?.let { target ->
+        RenameDialog(
+            initial = target.name,
+            onConfirm = { name ->
+                onRename(target, name)
+                renaming = null
+            },
+            onDismiss = { renaming = null }
+        )
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.recordings_title)) },
@@ -325,6 +345,7 @@ fun RecordingsDialog(
                             item = item,
                             current = item.path == currentPath,
                             onSelect = { onSelect(item) },
+                            onRename = { renaming = item },
                             onDelete = { onDelete(item) }
                         )
                     }
@@ -342,8 +363,13 @@ private fun RecordingRow(
     item: RecordingInfo,
     current: Boolean,
     onSelect: () -> Unit,
+    onRename: () -> Unit,
     onDelete: () -> Unit
 ) {
+    // Length of the recording, read from the file off the main thread. Blank until it is known.
+    val durationMs by produceState<Long?>(null, item.path) {
+        value = withContext(Dispatchers.IO) { readDurationMs(item.path) }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -361,10 +387,21 @@ private fun RecordingRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = recordingSubtitle(item, current),
+                text = recordingSubtitle(item, current, durationMs),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
+                maxLines = 2
+            )
+        }
+        Box(
+            Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onRename),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.Rounded.Edit,
+                contentDescription = stringResource(R.string.recordings_rename),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
             )
         }
         Box(
@@ -382,22 +419,72 @@ private fun RecordingRow(
 }
 
 @Composable
-private fun recordingSubtitle(item: RecordingInfo, current: Boolean): String {
+private fun recordingSubtitle(item: RecordingInfo, current: Boolean, durationMs: Long?): String {
     val daysLeft = daysLeft(item.importedAt)
     val expiry = if (daysLeft <= 0) {
         stringResource(R.string.recordings_deleted_today)
     } else {
         stringResource(R.string.recordings_days_left, daysLeft)
     }
-    val size = formatSize(item.sizeBytes)
-    val base = "$expiry · $size"
-    return if (current) "$base · ${stringResource(R.string.recordings_current)}" else base
+    val parts = mutableListOf<String>()
+    if (durationMs != null && durationMs > 0L) parts += formatTime(durationMs)
+    parts += formatSize(item.sizeBytes)
+    parts += formatAdded(item.importedAt)
+    parts += expiry
+    if (current) parts += stringResource(R.string.recordings_current)
+    return parts.joinToString(" · ")
+}
+
+/** Length of an audio file in milliseconds, or null when it cannot be read. */
+private fun readDurationMs(path: String): Long? {
+    val retriever = android.media.MediaMetadataRetriever()
+    return try {
+        retriever.setDataSource(path)
+        retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+    } catch (e: Exception) {
+        null
+    } finally {
+        runCatching { retriever.release() }
+    }
 }
 
 /** Days until the 10-day cleanup removes the file. */
 private fun daysLeft(importedAt: Long): Int {
     val elapsedDays = ((System.currentTimeMillis() - importedAt) / (24L * 60L * 60L * 1000L)).toInt()
     return (RecordingPlayer.KEEP_DAYS - elapsedDays).coerceAtLeast(0)
+}
+
+/** Day and time the recording was added, without seconds, in the phone's language. */
+private fun formatAdded(millis: Long): String {
+    val locale = Locale.getDefault()
+    val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, "dMMMyhm")
+    return SimpleDateFormat(pattern, locale).format(Date(millis))
+}
+
+@Composable
+private fun RenameDialog(initial: String, onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.recordings_rename_title)) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(text) },
+                enabled = text.isNotBlank()
+            ) { Text(stringResource(R.string.recordings_rename_save)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.recordings_rename_cancel)) }
+        }
+    )
 }
 
 private fun formatSize(bytes: Long): String {

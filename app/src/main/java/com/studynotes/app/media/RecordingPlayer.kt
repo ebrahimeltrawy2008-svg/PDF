@@ -150,6 +150,33 @@ class RecordingPlayer(context: Context) {
         if (currentFile == null) loadNewest()
     }
 
+    /**
+     * Renames a saved recording. The extension stays, and the added time stays too (the 10 days
+     * still count from when it arrived). Returns false when the name is empty or the file is gone.
+     */
+    fun rename(info: RecordingInfo, newName: String): Boolean {
+        val file = File(info.path)
+        if (!file.exists()) {
+            refresh()
+            return false
+        }
+        val cleaned = newName.replace(Regex("[\\\\/:*?\"<>|\\n\\r\\t]"), "_").trim().take(80)
+        if (cleaned.isBlank()) return false
+        val extension = file.extension
+        val targetName = if (extension.isBlank()) cleaned else "$cleaned.$extension"
+        if (targetName == file.name) return true
+        val addedAt = file.lastModified()
+        val target = File(file.parentFile, uniqueName(targetName))
+        if (!file.renameTo(target)) return false
+        target.setLastModified(addedAt)
+        if (currentFile?.absolutePath == info.path) {
+            currentFile = target
+            _state.value = _state.value?.copy(path = target.absolutePath, name = target.nameWithoutExtension)
+        }
+        refresh()
+        return true
+    }
+
     private fun isExpired(file: File): Boolean =
         file.lastModified() < System.currentTimeMillis() - KEEP_DAYS * 24L * 60L * 60L * 1000L
 
