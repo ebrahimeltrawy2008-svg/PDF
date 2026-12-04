@@ -179,6 +179,62 @@ fun ConfirmDeleteDialog(
     )
 }
 
+/** Asks before a folder goes. Off by default, its contents move up one level instead of being deleted. */
+@Composable
+fun ConfirmDeleteFolderDialog(
+    folderName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (deleteContents: Boolean) -> Unit
+) {
+    var deleteContents by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.delete_folder_title)) },
+        text = {
+            Column {
+                Text(
+                    text = stringResource(R.string.delete_folder_keep_message, folderName),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp)
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                        .clickable { deleteContents = !deleteContents },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    androidx.compose.material3.Checkbox(
+                        checked = deleteContents,
+                        onCheckedChange = { deleteContents = it }
+                    )
+                    Text(
+                        text = stringResource(R.string.delete_folder_contents_option),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (deleteContents) {
+                    Text(
+                        text = stringResource(R.string.delete_folder_contents_warning),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(deleteContents) }) {
+                Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        }
+    )
+}
+
 @Composable
 fun MoveDialog(
     folders: List<FolderEntity>,

@@ -526,12 +526,11 @@ fun HomeScreen(
                 dialog = HomeDialog.None
             }
         )
-        is HomeDialog.DeleteFolder -> ConfirmDeleteDialog(
-            title = stringResource(R.string.delete_folder_title),
-            message = stringResource(R.string.delete_folder_message, current.folder.name),
+        is HomeDialog.DeleteFolder -> ConfirmDeleteFolderDialog(
+            folderName = current.folder.name,
             onDismiss = { dialog = HomeDialog.None },
-            onConfirm = {
-                viewModel.deleteFolder(current.folder.id)
+            onConfirm = { deleteContents ->
+                viewModel.deleteFolder(current.folder.id, deleteContents)
                 dialog = HomeDialog.None
             }
         )

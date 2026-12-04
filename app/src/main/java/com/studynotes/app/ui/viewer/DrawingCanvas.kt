@@ -29,6 +29,7 @@ fun DrawingCanvas(
     onPageNeedsData: (Int) -> Unit,
     onStrokeCommitted: (Int, StrokeData) -> Unit,
     onTapeCommitted: (Int, TapeData) -> Unit,
+    onTapeMoved: (Int, TapeData) -> Unit = { _, _ -> },
     onErased: (Int, Set<String>, Set<String>, Set<String>, Set<String>, List<StrokeData>) -> Unit,
     onTapeTapped: (String) -> Unit,
     onTextRequested: (Int, TextData?, Float, Float) -> Unit,
@@ -47,12 +48,14 @@ fun DrawingCanvas(
     insetTop: Int = 0,
     insetRight: Int = 0,
     insetBottom: Int = 0,
+    onViewReady: (DocumentView) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val visibleCallback by rememberUpdatedState(onVisiblePageChanged)
     val dataCallback by rememberUpdatedState(onPageNeedsData)
     val strokeCallback by rememberUpdatedState(onStrokeCommitted)
     val tapeCallback by rememberUpdatedState(onTapeCommitted)
+    val tapeMovedCallback by rememberUpdatedState(onTapeMoved)
     val eraseCallback by rememberUpdatedState(onErased)
     val tapTapeCallback by rememberUpdatedState(onTapeTapped)
     val textRequestCallback by rememberUpdatedState(onTextRequested)
@@ -69,6 +72,7 @@ fun DrawingCanvas(
             override fun onPageNeedsData(page: Int) = dataCallback(page)
             override fun onStrokeCommitted(page: Int, stroke: StrokeData) = strokeCallback(page, stroke)
             override fun onTapeCommitted(page: Int, tape: TapeData) = tapeCallback(page, tape)
+            override fun onTapeMoved(page: Int, tape: TapeData) = tapeMovedCallback(page, tape)
             override fun onErased(
                 page: Int,
                 removedStrokeIds: Set<String>,
@@ -93,7 +97,7 @@ fun DrawingCanvas(
 
     AndroidView(
         modifier = modifier,
-        factory = { context -> DocumentView(context).also { it.listener = listener } },
+        factory = { context -> DocumentView(context).also { it.listener = listener; onViewReady(it) } },
         update = { view ->
             view.listener = listener
             view.setColors(backgroundColor, pageTint)

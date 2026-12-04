@@ -48,10 +48,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     val allowZoomOut by settings.allowZoomOut.collectAsStateWithLifecycle(initialValue = false)
     val showQuick by settings.quickBarVisible.collectAsStateWithLifecycle(initialValue = true)
     val copyFiles by settings.copyFilesOnImport.collectAsStateWithLifecycle(initialValue = true)
-    val audioBar by settings.audioBarEnabled.collectAsStateWithLifecycle(initialValue = true)
     val app = context.applicationContext as StudyNotesApp
-    val savedRecordings by app.recorder.recordings.collectAsStateWithLifecycle()
-    val loadedRecording by app.recorder.state.collectAsStateWithLifecycle()
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -120,29 +117,6 @@ fun SettingsScreen(onBack: () -> Unit) {
                 checked = allowZoomOut,
                 onCheckedChange = { scope.launch { settings.setAllowZoomOut(it) } }
             )
-
-            SwitchRow(
-                title = stringResource(R.string.settings_audio_bar),
-                description = stringResource(R.string.settings_audio_bar_desc),
-                checked = audioBar,
-                onCheckedChange = { scope.launch { settings.setAudioBarEnabled(it) } }
-            )
-            if (audioBar) {
-                val loaded = loadedRecording
-                Text(
-                    text = loaded?.let { stringResource(R.string.settings_recording_loaded, it.name) }
-                        ?: stringResource(R.string.settings_recording_none),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
-                )
-                Text(
-                    text = stringResource(R.string.settings_recordings_count, savedRecordings.size),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 6.dp)
-                )
-            }
 
             SectionTitle(stringResource(R.string.settings_files))
             StorageOptionRow(

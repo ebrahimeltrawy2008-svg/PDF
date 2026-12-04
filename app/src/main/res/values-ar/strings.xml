@@ -36,6 +36,9 @@
     <string name="create_folder_title">مجلد جديد</string>
     <string name="choose_color">اللون</string>
     <string name="delete_folder_title">حذف المجلد؟</string>
+    <string name="delete_folder_keep_message">سيتم حذف المجلد «%1$s». وتنتقل الملفات والمجلدات التي بداخله إلى المستوى الأعلى.</string>
+    <string name="delete_folder_contents_option">حذف كل ما بداخله أيضًا</string>
+    <string name="delete_folder_contents_warning">سيتم حذف كل الملفات والمجلدات وتعليقاتك بداخله. لن يتم حذف ملفات PDF الأصلية من جهازك.</string>
     <string name="delete_folder_message">سيتم حذف «%1$s» وكل ما بداخله من مجلدات ومستندات وتعليقات. لن يتم حذف ملفات PDF الأصلية من جهازك.</string>
     <string name="delete_document_title">حذف المستند؟</string>
     <string name="delete_document_message">سيتم حذف «%1$s» وكل تعليقاتك عليه. لن يتم حذف ملف PDF الأصلي من جهازك.</string>
@@ -157,6 +160,7 @@
     <string name="audio_bar_back_10">رجوع 10 ثوانٍ</string>
     <string name="audio_bar_forward_10">تقديم 10 ثوانٍ</string>
     <string name="audio_bar_minimize">تصغير</string>
+    <string name="audio_bar_close">إغلاق التسجيل</string>
     <string name="audio_bar_speed">السرعة</string>
     <string name="recordings_title">التسجيلات</string>
     <string name="recordings_empty">لا توجد تسجيلات بعد. شارك تسجيلًا من تليجرام أو من تطبيق المسجل ثم اختر TNotes.</string>
@@ -164,6 +168,8 @@
     <string name="recordings_deleted_today">سيُحذف اليوم</string>
     <string name="recordings_current">محمّل</string>
     <string name="recordings_delete">حذف</string>
+    <string name="recordings_delete_title">حذف التسجيل؟</string>
+    <string name="recordings_delete_message">سيتم حذف «%1$s» من التطبيق ولا يمكن التراجع عن ذلك.</string>
     <string name="recordings_rename">إعادة تسمية</string>
     <string name="recordings_rename_title">إعادة تسمية التسجيل</string>
     <string name="recordings_rename_save">حفظ</string>

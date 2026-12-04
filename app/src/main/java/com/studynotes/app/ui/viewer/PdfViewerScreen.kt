@@ -22,6 +22,20 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -158,6 +172,9 @@ fun PdfViewerScreen(
     var jumpPage by remember { mutableIntStateOf(0) }
     var jumpNonce by remember { mutableIntStateOf(0) }
     var textEditor by remember { mutableStateOf<TextEditorState?>(null) }
+    var editText by remember { mutableStateOf("") }
+    var docView by remember { mutableStateOf<DocumentView?>(null) }
+    var viewportTick by remember { mutableIntStateOf(0) }
     var temporaryTool by remember { mutableStateOf<ToolMode?>(null) }
     var selectPage by remember { mutableIntStateOf(-1) }
     var selectId by remember { mutableStateOf<String?>(null) }
@@ -293,6 +310,46 @@ fun PdfViewerScreen(
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.flush() }
 
+    // Writes whatever is typed in the text box that sits on the page, then closes it.
+    val commitInlineText: () -> Unit = {
+        val editor = textEditor
+        if (editor != null) {
+            val text = editText.trim()
+            val existing = editor.existing
+            if (existing == null) {
+                if (text.isNotEmpty()) {
+                    val x = editor.x.coerceIn(0f, 0.8f)
+                    val box = TextData(
+                        x = x,
+                        y = editor.y.coerceIn(0f, 0.98f),
+                        width = minOf(0.5f, 1f - x - 0.02f),
+                        text = text,
+                        colorArgb = toolState.textColorArgb,
+                        size = toolState.textSize
+                    )
+                    viewModel.addText(editor.page, box)
+                    selectPage = editor.page
+                    selectId = box.id
+                    selectNonce++
+                }
+            } else if (text.isEmpty()) {
+                viewModel.removeText(editor.page, existing.id)
+            } else if (text != existing.text) {
+                val current = pages[editor.page]?.texts?.firstOrNull { it.id == existing.id } ?: existing
+                viewModel.updateText(editor.page, current.copy(text = text))
+            }
+            textEditor = null
+        }
+    }
+
+    LaunchedEffect(textEditor?.existing?.id, textEditor != null) {
+        docView?.setHiddenText(textEditor?.existing?.id)
+    }
+    LaunchedEffect(toolState.mode) {
+        if (toolState.mode != ToolMode.TEXT) commitInlineText()
+    }
+    BackHandler(enabled = textEditor != null) { commitInlineText() }
+
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/pdf")
     ) { uri -> if (uri != null) viewModel.exportTo(context, uri) }
@@ -383,6 +440,14 @@ fun PdfViewerScreen(
                     activePage = page
                     viewModel.addTape(page, tape)
                 },
+                onTapeMoved = { page, tape ->
+                    activePage = page
+                    viewModel.updateTape(page, tape)
+                },
+                onViewReady = { view ->
+                    view.viewportListener = { viewportTick++ }
+                    docView = view
+                },
                 onErased = { page, removedStrokes, removedTapes, removedTexts, removedImages, added ->
                     activePage = page
                     viewModel.eraseElements(page, removedStrokes, removedTapes, removedTexts, removedImages, added)
@@ -390,6 +455,9 @@ fun PdfViewerScreen(
                 onTapeTapped = viewModel::toggleTapeReveal,
                 onTextRequested = { page, existing, x, y ->
                     activePage = page
+                    // A box that is still open is written first, then the new one opens right on the page.
+                    commitInlineText()
+                    editText = existing?.text.orEmpty()
                     textEditor = TextEditorState(page, existing, x, y)
                 },
                 onTextMoved = { page, text ->
@@ -423,6 +491,32 @@ fun PdfViewerScreen(
                 insetBottom = insetBottom,
                 modifier = Modifier.fillMaxSize()
             )
+
+            val editor = textEditor
+            if (editor != null) {
+                // Reading the tick makes the box follow the page when it scrolls or zooms.
+                @Suppress("UNUSED_VARIABLE") val follow = viewportTick
+                val live = editor.existing?.let { e -> pages[editor.page]?.texts?.firstOrNull { it.id == e.id } ?: e }
+                val nx = live?.x ?: editor.x.coerceIn(0f, 0.8f)
+                val ny = live?.y ?: editor.y.coerceIn(0f, 0.98f)
+                val nw = live?.width ?: minOf(0.5f, 1f - nx - 0.02f)
+                val frame = docView?.textScreenFrame(editor.page, nx, ny, nw, live?.size ?: toolState.textSize)
+                if (frame != null) {
+                    InlineTextEditor(
+                        frame = frame,
+                        text = editText,
+                        colorArgb = live?.colorArgb ?: toolState.textColorArgb,
+                        onTextChange = { editText = it },
+                        onDone = { commitInlineText() },
+                        onDelete = editor.existing?.let { e ->
+                            {
+                                viewModel.removeText(editor.page, e.id)
+                                textEditor = null
+                            }
+                        }
+                    )
+                }
+            }
 
             when {
                 openFailed -> Text(
@@ -725,42 +819,6 @@ fun PdfViewerScreen(
         )
     }
 
-    textEditor?.let { editor ->
-        TextEditDialog(
-            initialText = editor.existing?.text.orEmpty(),
-            initialColor = editor.existing?.colorArgb ?: toolState.textColorArgb,
-            initialSize = editor.existing?.size ?: toolState.textSize,
-            isEditing = editor.existing != null,
-            onDismiss = { textEditor = null },
-            onSave = { text, color, size ->
-                val existing = editor.existing
-                if (existing == null) {
-                    val x = editor.x.coerceIn(0f, 0.8f)
-                    val box = TextData(
-                        x = x,
-                        y = editor.y.coerceIn(0f, 0.98f),
-                        width = minOf(0.5f, 1f - x - 0.02f),
-                        text = text,
-                        colorArgb = color,
-                        size = size
-                    )
-                    viewModel.addText(editor.page, box)
-                    selectPage = editor.page
-                    selectId = box.id
-                    selectNonce++
-                } else {
-                    viewModel.updateText(editor.page, existing.copy(text = text, colorArgb = color, size = size))
-                }
-                viewModel.updateTool { it.copy(textColorArgb = color, textSize = size) }
-                textEditor = null
-            },
-            onDelete = {
-                editor.existing?.let { viewModel.removeText(editor.page, it.id) }
-                textEditor = null
-            }
-        )
-    }
-
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
@@ -816,4 +874,76 @@ private fun Context.findActivity(): Activity? {
         current = current.baseContext
     }
     return null
+}
+
+
+/**
+ * A text box typed straight on the page, in the place where the text will be. Small buttons under it
+ * finish or delete it. Tapping elsewhere on the page also finishes it.
+ */
+@Composable
+private fun InlineTextEditor(
+    frame: FloatArray,
+    text: String,
+    colorArgb: Int,
+    onTextChange: (String) -> Unit,
+    onDone: () -> Unit,
+    onDelete: (() -> Unit)?
+) {
+    val density = LocalDensity.current
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+        keyboard?.show()
+    }
+    val fontSize = with(density) { frame[3].coerceAtLeast(6f).toSp() }
+    val widthDp = with(density) { frame[2].coerceAtLeast(40f).toDp() }
+    val blue = Color(0xFF2979FF)
+    Column(
+        Modifier
+            .absoluteOffset { IntOffset(frame[0].roundToInt(), frame[1].roundToInt()) }
+            .width(widthDp)
+    ) {
+        BasicTextField(
+            value = text,
+            onValueChange = onTextChange,
+            textStyle = TextStyle(
+                color = Color(colorArgb or (0xFF shl 24)),
+                fontSize = fontSize,
+                lineHeight = fontSize * 1.15f
+            ),
+            cursorBrush = SolidColor(blue),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.5.dp, blue)
+                .background(Color.White.copy(alpha = 0.35f))
+                .focusRequester(focusRequester)
+        )
+        Row(Modifier.padding(top = 4.dp)) {
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(blue)
+                    .clickable(onClick = onDone),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Check, contentDescription = stringResource(R.string.save), tint = Color.White)
+            }
+            if (onDelete != null) {
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFE53935))
+                        .clickable(onClick = onDelete),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.delete), tint = Color.White)
+                }
+            }
+        }
+    }
 }

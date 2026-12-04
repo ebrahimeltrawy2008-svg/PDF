@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -111,7 +112,6 @@ fun BoxScope.RecordingBarOverlay(containerSize: IntSize) {
     val settings = app.settings
     val player = app.recorder
     val scope = rememberCoroutineScope()
-    val enabled by settings.audioBarEnabled.collectAsStateWithLifecycle(initialValue = true)
     val audio by player.state.collectAsStateWithLifecycle()
     val savedPosition by settings.audioBarPosition.collectAsStateWithLifecycle(initialValue = 0.5f to 0.12f)
     var expanded by remember { mutableStateOf(false) }
@@ -126,7 +126,6 @@ fun BoxScope.RecordingBarOverlay(containerSize: IntSize) {
             )
         }
     }
-    if (!enabled) return
     val state = audio ?: run {
         if (expanded) expanded = false
         return
@@ -176,6 +175,10 @@ fun BoxScope.RecordingBarOverlay(containerSize: IntSize) {
                     state = state,
                     moveModifier = moveModifier,
                     onCollapse = { expanded = false },
+                    onClose = {
+                        expanded = false
+                        player.close()
+                    },
                     onTogglePlay = player::togglePlay,
                     onSkip = player::skipBy,
                     onSeek = player::seekTo,
@@ -244,6 +247,7 @@ private fun ExpandedPanel(
     state: RecordingState,
     moveModifier: Modifier,
     onCollapse: () -> Unit,
+    onClose: () -> Unit,
     onTogglePlay: () -> Unit,
     onSkip: (Long) -> Unit,
     onSeek: (Long) -> Unit,
@@ -274,6 +278,12 @@ private fun ExpandedPanel(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Rounded.KeyboardArrowUp, stringResource(R.string.audio_bar_minimize), tint = BarTextDim)
+                }
+                Box(
+                    Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onClose),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Close, stringResource(R.string.audio_bar_close), tint = BarTextDim)
                 }
             }
             Box(Modifier.height(8.dp))
@@ -322,6 +332,23 @@ fun RecordingsDialog(
     onDismiss: () -> Unit
 ) {
     var renaming by remember { mutableStateOf<RecordingInfo?>(null) }
+    var deleting by remember { mutableStateOf<RecordingInfo?>(null) }
+    deleting?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text(stringResource(R.string.recordings_delete_title)) },
+            text = { Text(stringResource(R.string.recordings_delete_message, target.name)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDelete(target)
+                    deleting = null
+                }) { Text(stringResource(R.string.recordings_delete), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.cancel)) }
+            }
+        )
+    }
     renaming?.let { target ->
         RenameDialog(
             initial = target.name,
@@ -346,7 +373,7 @@ fun RecordingsDialog(
                             current = item.path == currentPath,
                             onSelect = { onSelect(item) },
                             onRename = { renaming = item },
-                            onDelete = { onDelete(item) }
+                            onDelete = { deleting = item }
                         )
                     }
                 }

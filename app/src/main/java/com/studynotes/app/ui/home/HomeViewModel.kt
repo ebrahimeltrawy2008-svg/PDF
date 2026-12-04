@@ -176,8 +176,8 @@ class HomeViewModel(
         }
     }
 
-    fun deleteFolder(id: Long) {
-        viewModelScope.launch { repository.deleteFolder(id) }
+    fun deleteFolder(id: Long, deleteContents: Boolean = false) {
+        viewModelScope.launch { repository.deleteFolder(id, deleteContents) }
     }
 
     fun importPdfs(uris: List<Uri>) {

@@ -57,6 +57,10 @@ class RecordingPlayer(context: Context) {
     private var ticker: Job? = null
     private var speed = 1f
     private var focusRequest: AudioFocusRequest? = null
+    private var lastSavedAt = 0L
+
+    /** Remembers where each recording stopped, and which one was loaded last. */
+    private val prefs = appContext.getSharedPreferences("recording_resume", Context.MODE_PRIVATE)
 
     private val _state = MutableStateFlow<RecordingState?>(null)
     val state: StateFlow<RecordingState?> = _state
@@ -64,12 +68,44 @@ class RecordingPlayer(context: Context) {
     private val _recordings = MutableStateFlow<List<RecordingInfo>>(emptyList())
     val recordings: StateFlow<List<RecordingInfo>> = _recordings
 
-    /** Called once at app start: drops recordings past their 10 days, lists the rest, loads the newest. */
+    /**
+     * Called once at app start: drops recordings past their 10 days, lists the rest, and brings back the
+     * recording that was loaded when the app closed, paused at the point where it stopped. When the user
+     * closed the bar on purpose, nothing is loaded until they pick or share a recording.
+     */
     fun init() {
         scope.launch {
             withContext(Dispatchers.IO) { refresh() }
-            loadNewest()
+            val last = prefs.getString(KEY_LAST, null)
+            val target = when {
+                last == null -> _recordings.value.firstOrNull()
+                last.isEmpty() -> null
+                else -> _recordings.value.firstOrNull { File(it.path).name == last }
+            }
+            if (target != null) load(File(target.path), savedPosition(File(target.path)))
         }
+    }
+
+    private fun savedPosition(file: File): Long = prefs.getLong(KEY_POS + file.name, 0L).coerceAtLeast(0L)
+
+    /** Writes the current spot of the loaded recording. Cheap, so the player calls it often. */
+    fun saveProgress() {
+        val file = currentFile ?: return
+        val state = _state.value ?: return
+        val position = if (state.playing) safePosition() else state.positionMs
+        prefs.edit()
+            .putLong(KEY_POS + file.name, position)
+            .putString(KEY_LAST, file.name)
+            .apply()
+    }
+
+    /** The X on the bar: saves the spot, stops the player and hides the bar. The recording stays in the list. */
+    fun close() {
+        saveProgress()
+        releasePlayer()
+        currentFile = null
+        _state.value = null
+        prefs.edit().putString(KEY_LAST, "").apply()
     }
 
     /**
@@ -120,7 +156,10 @@ class RecordingPlayer(context: Context) {
             }
             withContext(Dispatchers.Main) {
                 refresh()
-                play(_recordings.value.firstOrNull { it.path == target.absolutePath })
+                // A new recording never replaces the one on the bar. It only loads when the bar is empty.
+                if (currentFile == null) {
+                    play(_recordings.value.firstOrNull { it.path == target.absolutePath })
+                }
             }
             target.nameWithoutExtension
         }
@@ -135,7 +174,8 @@ class RecordingPlayer(context: Context) {
             refresh()
             return
         }
-        load(file)
+        saveProgress()
+        load(file, savedPosition(file))
     }
 
     /** Deletes one saved recording, and stops the player if it was the one loaded. */
@@ -144,10 +184,11 @@ class RecordingPlayer(context: Context) {
             releasePlayer()
             currentFile = null
             _state.value = null
+            prefs.edit().putString(KEY_LAST, "").apply()
         }
         File(info.path).delete()
+        prefs.edit().remove(KEY_POS + File(info.path).name).apply()
         refresh()
-        if (currentFile == null) loadNewest()
     }
 
     /**
@@ -169,6 +210,14 @@ class RecordingPlayer(context: Context) {
         val target = File(file.parentFile, uniqueName(targetName))
         if (!file.renameTo(target)) return false
         target.setLastModified(addedAt)
+        // The saved spot follows the new name.
+        val savedSpot = prefs.getLong(KEY_POS + file.name, 0L)
+        val wasLast = prefs.getString(KEY_LAST, null) == file.name
+        prefs.edit().apply {
+            remove(KEY_POS + file.name)
+            putLong(KEY_POS + target.name, savedSpot)
+            if (wasLast) putString(KEY_LAST, target.name)
+        }.apply()
         if (currentFile?.absolutePath == info.path) {
             currentFile = target
             _state.value = _state.value?.copy(path = target.absolutePath, name = target.nameWithoutExtension)
@@ -180,18 +229,7 @@ class RecordingPlayer(context: Context) {
     private fun isExpired(file: File): Boolean =
         file.lastModified() < System.currentTimeMillis() - KEEP_DAYS * 24L * 60L * 60L * 1000L
 
-    private fun loadNewest() {
-        val newest = _recordings.value.firstOrNull()
-        if (newest == null) {
-            releasePlayer()
-            currentFile = null
-            _state.value = null
-        } else {
-            load(File(newest.path))
-        }
-    }
-
-    private fun load(file: File) {
+    private fun load(file: File, startMs: Long = 0L) {
         releasePlayer()
         currentFile = file
         speed = 1f
@@ -201,10 +239,11 @@ class RecordingPlayer(context: Context) {
             path = file.absolutePath,
             name = file.nameWithoutExtension,
             playing = false,
-            positionMs = 0L,
+            positionMs = startMs,
             durationMs = 0L,
             speed = 1f
         )
+        prefs.edit().putString(KEY_LAST, file.name).apply()
         mp.setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -218,12 +257,17 @@ class RecordingPlayer(context: Context) {
             } catch (e: IllegalStateException) {
                 0L
             }
-            _state.value = _state.value?.copy(durationMs = duration)
+            // Resume where it stopped, unless it had already played to the end.
+            val resumeAt = if (duration > 0L && startMs >= duration - 500L) 0L else startMs
+            if (resumeAt > 0L) runCatching { p.seekTo(resumeAt.toInt()) }
+            _state.value = _state.value?.copy(durationMs = duration, positionMs = resumeAt)
         }
         mp.setOnCompletionListener {
             stopTicker()
             val duration = _state.value?.durationMs ?: 0L
             _state.value = _state.value?.copy(playing = false, positionMs = duration)
+            // Finished: next time it starts from the beginning.
+            currentFile?.let { prefs.edit().putLong(KEY_POS + it.name, 0L).apply() }
         }
         mp.setOnErrorListener { _, _, _ ->
             stopTicker()
@@ -249,6 +293,7 @@ class RecordingPlayer(context: Context) {
             runCatching { p.pause() }
             stopTicker()
             _state.value = current.copy(playing = false, positionMs = safePosition())
+            saveProgress()
             return
         }
         if (!requestFocus()) return
@@ -268,6 +313,7 @@ class RecordingPlayer(context: Context) {
         val target = if (max > 0L) ms.coerceIn(0L, max) else ms.coerceAtLeast(0L)
         runCatching { p.seekTo(target.toInt()) }
         _state.value = _state.value?.copy(positionMs = target)
+        saveProgress()
     }
 
     fun skipBy(deltaMs: Long) {
@@ -307,6 +353,11 @@ class RecordingPlayer(context: Context) {
                 val current = _state.value ?: break
                 if (!current.playing) break
                 _state.value = current.copy(positionMs = safePosition())
+                val now = System.currentTimeMillis()
+                if (now - lastSavedAt > SAVE_EVERY_MS) {
+                    lastSavedAt = now
+                    saveProgress()
+                }
             }
         }
     }
@@ -390,5 +441,8 @@ class RecordingPlayer(context: Context) {
         const val KEEP_DAYS = 10
         private const val TEMP_NAME = "incoming.tmp"
         private const val TICK_MS = 300L
+        private const val SAVE_EVERY_MS = 1500L
+        private const val KEY_LAST = "last"
+        private const val KEY_POS = "pos:"
     }
 }

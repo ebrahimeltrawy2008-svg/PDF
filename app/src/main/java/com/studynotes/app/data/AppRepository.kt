@@ -67,8 +67,20 @@ class AppRepository(context: Context, db: AppDatabase) {
         true
     }
 
-    suspend fun deleteFolder(id: Long) = withContext(Dispatchers.IO) {
+    /**
+     * Deletes a folder. With [deleteContents] false, the folders and files directly inside it move up
+     * into its parent folder (or the main screen) first, so only the folder itself goes.
+     */
+    suspend fun deleteFolder(id: Long, deleteContents: Boolean = true) = withContext(Dispatchers.IO) {
         val folders = folderDao.getAll()
+        if (!deleteContents) {
+            val parentId = folders.firstOrNull { it.id == id }?.parentId
+            val now = System.currentTimeMillis()
+            folders.filter { it.parentId == id }.forEach { folderDao.move(it.id, parentId, now) }
+            documentDao.getAll().filter { it.folderId == id }.forEach { documentDao.move(it.id, parentId) }
+            folderDao.delete(id)
+            return@withContext
+        }
         val doomedFolders = descendantIds(folders, id) + id
         val doomedDocs = documentDao.getAll()
             .filter { doc ->

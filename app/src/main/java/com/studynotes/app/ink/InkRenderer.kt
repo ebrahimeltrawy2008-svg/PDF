@@ -88,6 +88,23 @@ class InkRenderer {
         out.set(left, top, left + w, top + w * img.aspect)
     }
 
+    /** True when the page point ([px], [py], in page pixels) is inside the picture, turned as it is drawn, with [pad] to spare. */
+    fun imageContains(img: ImageData, pageW: Float, pageH: Float, px: Float, py: Float, pad: Float): Boolean {
+        imageBounds(img, pageW, pageH, rect)
+        var x = px
+        var y = py
+        if (img.rotation != 0f) {
+            val rad = Math.toRadians(-img.rotation.toDouble())
+            val c = kotlin.math.cos(rad).toFloat()
+            val s = kotlin.math.sin(rad).toFloat()
+            val dx = px - rect.centerX()
+            val dy = py - rect.centerY()
+            x = rect.centerX() + dx * c - dy * s
+            y = rect.centerY() + dx * s + dy * c
+        }
+        return x >= rect.left - pad && x <= rect.right + pad && y >= rect.top - pad && y <= rect.bottom + pad
+    }
+
     /** [imageProvider] receives the image and the width in canvas units it will be drawn at. */
     fun drawImages(
         canvas: Canvas,
@@ -99,7 +116,14 @@ class InkRenderer {
         for (img in images) {
             imageBounds(img, pageW, pageH, rect)
             val bitmap = imageProvider(img, max(1, (img.width * pageW).toInt())) ?: continue
-            canvas.drawBitmap(bitmap, null, rect, imagePaint)
+            if (img.rotation != 0f) {
+                canvas.save()
+                canvas.rotate(img.rotation, rect.centerX(), rect.centerY())
+                canvas.drawBitmap(bitmap, null, rect, imagePaint)
+                canvas.restore()
+            } else {
+                canvas.drawBitmap(bitmap, null, rect, imagePaint)
+            }
         }
     }
 

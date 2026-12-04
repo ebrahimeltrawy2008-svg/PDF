@@ -36,6 +36,9 @@
     <string name="create_folder_title">New folder</string>
     <string name="choose_color">Color</string>
     <string name="delete_folder_title">Delete folder?</string>
+    <string name="delete_folder_keep_message">The folder "%1$s" will be deleted. Its files and folders move up one level.</string>
+    <string name="delete_folder_contents_option">Also delete everything inside it</string>
+    <string name="delete_folder_contents_warning">All files, folders and your notes inside will be deleted. The original PDF files on your device are not deleted.</string>
     <string name="delete_folder_message">“%1$s” and everything inside it, including folders, documents and annotations, will be deleted. The original PDF files on your device are not deleted.</string>
     <string name="delete_document_title">Delete document?</string>
     <string name="delete_document_message">“%1$s” and all your annotations on it will be deleted. The original PDF file on your device is not deleted.</string>
@@ -153,6 +156,7 @@
     <string name="audio_bar_back_10">Back 10 seconds</string>
     <string name="audio_bar_forward_10">Forward 10 seconds</string>
     <string name="audio_bar_minimize">Minimize</string>
+    <string name="audio_bar_close">Close recording</string>
     <string name="audio_bar_speed">Speed</string>
     <string name="recordings_title">Recordings</string>
     <string name="recordings_empty">No recordings yet. Share a recording from Telegram or the recorder and pick TNotes.</string>
@@ -160,6 +164,8 @@
     <string name="recordings_deleted_today">Deleted today</string>
     <string name="recordings_current">loaded</string>
     <string name="recordings_delete">Delete</string>
+    <string name="recordings_delete_title">Delete this recording?</string>
+    <string name="recordings_delete_message">"%1$s" will be deleted from the app. This cannot be undone.</string>
     <string name="recordings_rename">Rename</string>
     <string name="recordings_rename_title">Rename recording</string>
     <string name="recordings_rename_save">Save</string>

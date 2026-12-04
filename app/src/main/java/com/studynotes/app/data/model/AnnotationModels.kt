@@ -62,7 +62,9 @@ data class ImageData(
     val x: Float,
     val y: Float,
     val width: Float,
-    val aspect: Float
+    val aspect: Float,
+    /** Clockwise turn in degrees around the picture's center. Older saved pictures read as 0. */
+    val rotation: Float = 0f
 )
 
 data class PageAnnotations(
