@@ -180,4 +180,36 @@
     <string name="settings_recordings_count">%1$d محفوظ. يُحذف كل تسجيل بعد 10 أيام من مشاركته.</string>
     <string name="toast_recording_added">تمت إضافة التسجيل: %1$s</string>
     <string name="toast_recording_failed">تعذّر فتح هذا التسجيل</string>
+    <!-- لوحة الصفحات: المصغّرات وإجراءات الصفحات وصفحات المذاكرة -->
+    <string name="pages_title">الصفحات</string>
+    <string name="pages_count">%1$d صفحة</string>
+    <string name="pages_selected_count">المحددة: %1$d</string>
+    <string name="pages_empty">لا توجد صفحات</string>
+    <string name="pages_expand">ملء الشاشة</string>
+    <string name="pages_collapse">تصغير اللوحة</string>
+    <string name="pages_close">إغلاق اللوحة</string>
+    <string name="pages_clear_selection">إلغاء التحديد</string>
+    <string name="pages_hint">اضغط مطولًا على صفحة لتحديدها</string>
+    <string name="pages_hint_selected">اضغط على الصفحات لإضافتها أو إزالتها من التحديد</string>
+    <string name="page_cut">قص</string>
+    <string name="page_copy">نسخ</string>
+    <string name="page_paste">لصق</string>
+    <string name="page_insert_pdf">إضافة PDF</string>
+    <string name="page_add_study">صفحة مذاكرة</string>
+    <string name="pages_delete_title">حذف الصفحات المحددة؟</string>
+    <string name="pages_delete_message">ستُحذف الصفحات المحددة من هذا الملف وتبقى بقية الصفحات كما هي. ملف PDF الأصلي لا يتغيّر، ويمكنك التراجع بعد الحذف.</string>
+    <string name="pages_deleted">حُذفت الصفحات المحددة</string>
+    <string name="pages_copied">نُسخت الصفحات المحددة</string>
+    <string name="pages_cut">قُصّت الصفحات. اختر مكانًا ثم الصق.</string>
+    <string name="pages_pasted">أُضيفت الصفحات المنسوخة</string>
+    <string name="pages_inserted_pdf">أُضيف ملف PDF بعد الصفحة المختارة</string>
+    <string name="pages_inserted_study">أُضيفت صفحة مذاكرة</string>
+    <string name="pages_restored">تم التراجع</string>
+    <string name="page_op_failed">تعذّر تنفيذ العملية</string>
+    <string name="page_insert_failed">تعذّرت إضافة هذا الملف</string>
+    <string name="study_page_title">صفحة مذاكرة جديدة</string>
+    <string name="study_page_ruled">مسطّرة</string>
+    <string name="study_page_grid">مربّعات</string>
+    <string name="study_page_blank">فارغة</string>
 </resources>
+

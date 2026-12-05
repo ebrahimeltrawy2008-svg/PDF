@@ -7,6 +7,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import androidx.room.withTransaction
 import com.studynotes.app.data.local.AppDatabase
 import com.studynotes.app.data.local.entity.DefaultFolderColor
 import com.studynotes.app.data.local.entity.DocumentEntity
@@ -22,6 +23,7 @@ import java.util.UUID
 
 class AppRepository(context: Context, db: AppDatabase) {
 
+    private val database: AppDatabase = db
     private val appContext: Context = context.applicationContext
     private val resolver: ContentResolver = appContext.contentResolver
     private val folderDao = db.folderDao()
@@ -282,12 +284,79 @@ class AppRepository(context: Context, db: AppDatabase) {
         documentDao.updateLastOpened(id, page, System.currentTimeMillis())
     }
 
+    /**
+     * Writes a whole page arrangement in one transaction: the annotations of every page at its new
+     * position, the arrangement itself, and the page to reopen on. Doing it in one go means a page's
+     * ink can never end up on another page, even if the app is closed halfway through.
+     */
+    suspend fun applyPageStructure(
+        documentId: Long,
+        layout: String?,
+        pageCount: Int,
+        annotations: Map<Int, PageAnnotations>,
+        lastPage: Int
+    ) {
+        database.withTransaction {
+            annotationDao.deleteForDocument(documentId)
+            annotations.forEach { (index, page) ->
+                if (!page.isEmpty) {
+                    annotationDao.upsert(
+                        PageAnnotationEntity(
+                            documentId = documentId,
+                            pageIndex = index,
+                            strokes = page.strokes,
+                            tapes = page.tapes,
+                            texts = page.texts,
+                            images = page.images
+                        )
+                    )
+                }
+            }
+            documentDao.updateLayout(documentId, layout, pageCount)
+            documentDao.updateLastOpened(documentId, lastPage, System.currentTimeMillis())
+        }
+    }
+
+    /**
+     * Copies a PDF the reader picked into the app's own storage, so its pages can be inserted into a
+     * document and still open after the original file moves. Returns the copy and its page count.
+     */
+    suspend fun importPagePdf(uri: Uri): Result<InsertedPdf> = withContext(Dispatchers.IO) {
+        runCatching {
+            val target = copyInto(insertedDir(), uri)
+            try {
+                val pageCount = ParcelFileDescriptor.open(target, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                    PdfRenderer(pfd).use { renderer -> renderer.pageCount }
+                }
+                if (pageCount <= 0) throw IllegalStateException("PDF has no pages")
+                InsertedPdf(Uri.fromFile(target).toString(), pageCount)
+            } catch (e: Exception) {
+                target.delete()
+                throw e
+            }
+        }
+    }
+
+    private fun insertedDir() = File(appContext.filesDir, "inserted")
+
+    /** Removes the PDF copies that only existed to supply inserted pages. */
+    private fun deleteInsertedCopies(uris: List<String>) {
+        val dir = insertedDir()
+        uris.forEach { source ->
+            val parsed = Uri.parse(source)
+            if (parsed.scheme != "file") return@forEach
+            val file = File(parsed.path ?: return@forEach)
+            if (file.parentFile?.absolutePath == dir.absolutePath) file.delete()
+        }
+    }
+
     suspend fun deleteDocument(id: Long) = withContext(Dispatchers.IO) {
         val doc = documentDao.getById(id) ?: return@withContext
         documentDao.delete(id)
         com.studynotes.app.pdf.PdfSourceCache.remove(id)
         releaseUnusedPermissions(listOf(doc.uriString))
         deleteLocalCopies(listOf(doc.uriString))
+        deleteInsertedCopies(com.studynotes.app.pdf.PageLayouts.sources(doc.pageLayout))
     }
 
     // ---------- Annotations ----------
@@ -373,3 +442,6 @@ class AppRepository(context: Context, db: AppDatabase) {
     private fun escapeLike(query: String): String =
         query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 }
+
+/** A PDF copied into the app so its pages can be inserted into a document. */
+data class InsertedPdf(val uriString: String, val pageCount: Int)

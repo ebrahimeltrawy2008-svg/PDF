@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.CropSquare
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Gesture
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Highlight
 import androidx.compose.material.icons.rounded.HorizontalRule
 import androidx.compose.material.icons.rounded.Image
@@ -551,19 +552,34 @@ private fun DragHandle(
     }
 }
 
+/**
+ * Opens the page panel. It keeps the page number next to the icon, so the reader still sees where
+ * they are while the button itself now opens the thumbnails instead of a page-number dialog.
+ */
 @Composable
 private fun PageChip(text: String, onClick: () -> Unit) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSecondaryContainer,
-        maxLines = 1,
+    Row(
         modifier = Modifier
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.8f))
             .clickable(onClick = onClick)
-            .padding(horizontal = sz(12, 10), vertical = sz(7, 5))
-    )
+            .padding(horizontal = sz(10, 8), vertical = sz(6, 4)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.GridView,
+            contentDescription = stringResource(R.string.pages_title),
+            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.size(17.dp)
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            maxLines = 1
+        )
+    }
 }
 
 @Composable

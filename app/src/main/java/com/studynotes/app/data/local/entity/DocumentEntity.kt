@@ -24,6 +24,8 @@ data class DocumentEntity(
     val uriString: String,
     val fileSizeBytes: Long = 0L,
     val pageCount: Int = 0,
+    /** The stored page layout (see PageLayouts). Null means the file's own pages, in order. */
+    val pageLayout: String? = null,
     val lastOpenedPage: Int = 0,
     val lastOpenedAt: Long = 0L,
     val createdAt: Long = System.currentTimeMillis()

@@ -35,6 +35,10 @@ interface DocumentDao {
     @Query("UPDATE documents SET folderId = :folderId WHERE id = :id")
     suspend fun move(id: Long, folderId: Long?)
 
+    /** Stores a new page arrangement together with the number of pages it has. */
+    @Query("UPDATE documents SET pageLayout = :layout, pageCount = :pageCount WHERE id = :id")
+    suspend fun updateLayout(id: Long, layout: String?, pageCount: Int)
+
     @Query("UPDATE documents SET lastOpenedPage = :page, lastOpenedAt = :time WHERE id = :id")
     suspend fun updateLastOpened(id: Long, page: Int, time: Long)
 

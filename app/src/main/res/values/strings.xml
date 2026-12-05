@@ -176,4 +176,36 @@
     <string name="settings_recordings_count">%1$d saved. Each one is deleted 10 days after you share it.</string>
     <string name="toast_recording_added">Recording added: %1$s</string>
     <string name="toast_recording_failed">Can\'t open this recording</string>
+    <!-- Page panel: thumbnails, page actions, study pages -->
+    <string name="pages_title">Pages</string>
+    <string name="pages_count">%1$d pages</string>
+    <string name="pages_selected_count">%1$d selected</string>
+    <string name="pages_empty">No pages</string>
+    <string name="pages_expand">Fill the screen</string>
+    <string name="pages_collapse">Shrink the panel</string>
+    <string name="pages_close">Close the panel</string>
+    <string name="pages_clear_selection">Clear selection</string>
+    <string name="pages_hint">Long-press a page to select it</string>
+    <string name="pages_hint_selected">Tap pages to add or remove them from the selection</string>
+    <string name="page_cut">Cut</string>
+    <string name="page_copy">Copy</string>
+    <string name="page_paste">Paste</string>
+    <string name="page_insert_pdf">Add PDF</string>
+    <string name="page_add_study">Study page</string>
+    <string name="pages_delete_title">Delete the selected pages?</string>
+    <string name="pages_delete_message">The selected pages are removed from this file and the rest stay as they are. The original PDF file is not changed, and you can undo right after.</string>
+    <string name="pages_deleted">Selected pages deleted</string>
+    <string name="pages_copied">Selected pages copied</string>
+    <string name="pages_cut">Pages cut. Pick a page and paste.</string>
+    <string name="pages_pasted">Copied pages added</string>
+    <string name="pages_inserted_pdf">PDF added after the chosen page</string>
+    <string name="pages_inserted_study">Study page added</string>
+    <string name="pages_restored">Undone</string>
+    <string name="page_op_failed">Couldn\'t do that</string>
+    <string name="page_insert_failed">Couldn\'t add this file</string>
+    <string name="study_page_title">New study page</string>
+    <string name="study_page_ruled">Ruled</string>
+    <string name="study_page_grid">Squared</string>
+    <string name="study_page_blank">Blank</string>
 </resources>
+

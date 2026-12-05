@@ -19,7 +19,10 @@ import com.studynotes.app.data.model.TapeData
 import com.studynotes.app.data.model.TextData
 import com.studynotes.app.data.model.ToolMode
 import com.studynotes.app.data.model.ToolState
+import com.studynotes.app.pdf.PageLayouts
+import com.studynotes.app.pdf.PageRef
 import com.studynotes.app.pdf.PdfExporter
+import com.studynotes.app.pdf.PdfPageSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -270,20 +273,193 @@ class ViewerViewModel(
         if (changed) markDirty(pageIndex)
     }
 
+    // ---------- Pages ----------
+
+    private val _pendingPage = MutableStateFlow<Int?>(null)
+
+    /** Page to show after the page arrangement changed, so the reader lands where the change happened. */
+    val pendingPage: StateFlow<Int?> = _pendingPage.asStateFlow()
+
+    private val _clipboardCount = MutableStateFlow(0)
+    val clipboardCount: StateFlow<Int> = _clipboardCount.asStateFlow()
+
+    private val _canUndoPages = MutableStateFlow(false)
+    val canUndoPages: StateFlow<Boolean> = _canUndoPages.asStateFlow()
+
+    private val clipboardPages = ArrayList<PageRef>()
+    private val clipboardAnnotations = HashMap<Int, PageAnnotations>()
+
+    private var undoLayout: String? = null
+    private var undoPageCount = 0
+    private var undoLastPage = 0
+    private var undoAnnotations: Map<Int, PageAnnotations>? = null
+
+    fun clearPendingPage() {
+        _pendingPage.value = null
+    }
+
+    /**
+     * Drops the page data held in memory. Called when the page arrangement changed, so the reader
+     * never sees one page's ink on another page: the next read comes from the database, which is
+     * already in the new order.
+     */
+    fun resetPages() {
+        saveJobs.values.forEach { it.cancel() }
+        saveJobs.clear()
+        dirtyPages.clear()
+        loadingPages.clear()
+        _pages.value = emptyMap()
+    }
+
+    private suspend fun currentLayout(): List<PageRef> {
+        val doc = repository.getDocument(documentId) ?: return emptyList()
+        return PageLayouts.parse(doc.pageLayout, doc.pageCount)
+    }
+
+    /** Removes the pages at [pages]; every other page keeps its ink, renumbered to its new place. */
+    suspend fun deletePages(pages: Set<Int>): Boolean {
+        val current = currentLayout()
+        if (current.isEmpty() || pages.isEmpty()) return false
+        val removed = pages.filter { it in current.indices }.toSet()
+        if (removed.isEmpty() || removed.size >= current.size) return false
+        val keep = current.indices.filter { it !in removed }
+        val annotations = snapshotAllAnnotations()
+        val moved = HashMap<Int, PageAnnotations>()
+        keep.forEachIndexed { newIndex, oldIndex -> annotations[oldIndex]?.let { moved[newIndex] = it } }
+        val firstRemoved = removed.minOrNull() ?: return false
+        val target = current.indices.count { it < firstRemoved && it !in removed }
+            .coerceIn(0, keep.size - 1)
+        return applyStructure(keep.map { current[it] }, moved, target)
+    }
+
+    /** Copies the pages at [pages], with their ink, ready to be pasted somewhere else. */
+    suspend fun copyPages(pages: Set<Int>): Boolean {
+        val current = currentLayout()
+        val ordered = pages.filter { it in current.indices }.sorted()
+        if (ordered.isEmpty()) return false
+        val annotations = snapshotAllAnnotations()
+        clipboardPages.clear()
+        clipboardAnnotations.clear()
+        ordered.forEachIndexed { position, index ->
+            clipboardPages.add(current[index])
+            annotations[index]?.let { clipboardAnnotations[position] = it }
+        }
+        _clipboardCount.value = clipboardPages.size
+        return true
+    }
+
+    suspend fun cutPages(pages: Set<Int>): Boolean {
+        if (!copyPages(pages)) return false
+        return deletePages(pages)
+    }
+
+    /** Puts the copied pages right after [anchor]. */
+    suspend fun pasteAfter(anchor: Int): Boolean {
+        val current = currentLayout()
+        if (current.isEmpty() || clipboardPages.isEmpty()) return false
+        val at = (anchor.coerceIn(0, current.size - 1) + 1).coerceIn(0, current.size)
+        val added = clipboardPages.toList()
+        val pages = ArrayList<PageRef>(current.size + added.size)
+        pages.addAll(current.subList(0, at))
+        pages.addAll(added)
+        pages.addAll(current.subList(at, current.size))
+        val annotations = snapshotAllAnnotations()
+        val moved = HashMap<Int, PageAnnotations>()
+        for (index in 0 until at) annotations[index]?.let { moved[index] = it }
+        clipboardAnnotations.forEach { (position, page) -> moved[at + position] = page }
+        for (index in at until current.size) annotations[index]?.let { moved[index + added.size] = it }
+        return applyStructure(pages, moved, at)
+    }
+
+    /** Inserts every page of another PDF right after [anchor]. */
+    suspend fun insertPdfAfter(anchor: Int, sourceUri: String, pageCount: Int): Boolean {
+        val current = currentLayout()
+        if (current.isEmpty() || pageCount <= 0) return false
+        val at = (anchor.coerceIn(0, current.size - 1) + 1).coerceIn(0, current.size)
+        val added = List(pageCount) { PageRef(kind = PageRef.PDF, source = sourceUri, index = it) }
+        val pages = ArrayList<PageRef>(current.size + added.size)
+        pages.addAll(current.subList(0, at))
+        pages.addAll(added)
+        pages.addAll(current.subList(at, current.size))
+        val annotations = snapshotAllAnnotations()
+        val moved = HashMap<Int, PageAnnotations>()
+        for (index in 0 until at) annotations[index]?.let { moved[index] = it }
+        for (index in at until current.size) annotations[index]?.let { moved[index + added.size] = it }
+        return applyStructure(pages, moved, at)
+    }
+
+    /** Inserts a study page (blank, ruled, squared) right after [anchor]. */
+    suspend fun insertStudyPageAfter(anchor: Int, style: String, widthPt: Float, heightPt: Float): Boolean {
+        val current = currentLayout()
+        if (current.isEmpty()) return false
+        val at = (anchor.coerceIn(0, current.size - 1) + 1).coerceIn(0, current.size)
+        val pages = ArrayList<PageRef>(current.size + 1)
+        pages.addAll(current.subList(0, at))
+        pages.add(PageRef.studyPage(style, widthPt, heightPt))
+        pages.addAll(current.subList(at, current.size))
+        val annotations = snapshotAllAnnotations()
+        val moved = HashMap<Int, PageAnnotations>()
+        for (index in 0 until at) annotations[index]?.let { moved[index] = it }
+        for (index in at until current.size) annotations[index]?.let { moved[index + 1] = it }
+        return applyStructure(pages, moved, at)
+    }
+
+    /** Puts the document back the way it was before the last page change. */
+    suspend fun undoPageChange(): Boolean {
+        val annotations = undoAnnotations ?: return false
+        undoAnnotations = null
+        _canUndoPages.value = false
+        _pendingPage.value = undoLastPage
+        repository.applyPageStructure(
+            documentId = documentId,
+            layout = undoLayout,
+            pageCount = undoPageCount,
+            annotations = annotations,
+            lastPage = undoLastPage
+        )
+        return true
+    }
+
+    private suspend fun applyStructure(
+        pages: List<PageRef>,
+        annotations: Map<Int, PageAnnotations>,
+        target: Int
+    ): Boolean {
+        val doc = repository.getDocument(documentId) ?: return false
+        undoLayout = doc.pageLayout
+        undoPageCount = doc.pageCount
+        undoLastPage = doc.lastOpenedPage
+        undoAnnotations = snapshotAllAnnotations()
+        _canUndoPages.value = true
+        val landing = target.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+        // Nothing may be saved against the old page numbers once the arrangement changes.
+        saveJobs.values.forEach { it.cancel() }
+        saveJobs.clear()
+        dirtyPages.clear()
+        _pendingPage.value = landing
+        repository.applyPageStructure(
+            documentId = documentId,
+            layout = PageLayouts.toStored(pages),
+            pageCount = pages.size,
+            annotations = annotations,
+            lastPage = landing
+        )
+        return true
+    }
+
     // ---------- Export ----------
 
     private val _exportState = MutableStateFlow<ExportState>(ExportState.Idle)
     val exportState: StateFlow<ExportState> = _exportState.asStateFlow()
 
-    fun exportTo(context: Context, destination: Uri) {
+    fun exportTo(context: Context, source: PdfPageSource, destination: Uri) {
         if (_exportState.value is ExportState.Running) return
-        val doc = document.value ?: return
         val appContext = context.applicationContext
         viewModelScope.launch {
-            _exportState.value = ExportState.Running(0, doc.pageCount)
+            _exportState.value = ExportState.Running(0, source.pageCount)
             _exportState.value = try {
                 val annotations = snapshotAllAnnotations()
-                PdfExporter.export(appContext, Uri.parse(doc.uriString), annotations, destination) { done, total ->
+                PdfExporter.export(appContext, source, annotations, destination) { done, total ->
                     _exportState.value = ExportState.Running(done, total)
                 }
                 ExportState.Done

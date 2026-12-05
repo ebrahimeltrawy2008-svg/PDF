@@ -24,6 +24,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.text.BasicTextField
@@ -61,8 +62,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -117,6 +120,7 @@ import com.studynotes.app.data.model.ToolMode
 import com.studynotes.app.data.model.ToolbarEdge
 import com.studynotes.app.pdf.PdfPageSource
 import com.studynotes.app.pdf.PdfSourceCache
+import com.studynotes.app.pdf.StudyPageTemplates
 import com.studynotes.app.ui.components.GlassSurface
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -157,6 +161,7 @@ fun PdfViewerScreen(
     val pages by viewModel.pages.collectAsStateWithLifecycle()
     val toolState by viewModel.toolState.collectAsStateWithLifecycle()
     val revealed by viewModel.revealedTapeIds.collectAsStateWithLifecycle()
+    val clipboardCount by viewModel.clipboardCount.collectAsStateWithLifecycle()
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
     val edge by settings.toolbarEdge.collectAsStateWithLifecycle(initialValue = ToolbarEdge.TOP)
     val allowZoomOut by settings.allowZoomOut.collectAsStateWithLifecycle(initialValue = false)
@@ -168,7 +173,16 @@ fun PdfViewerScreen(
     var activePage by remember { mutableIntStateOf(0) }
     var chromeVisible by rememberSaveable { mutableStateOf(true) }
     var confirmClear by remember { mutableStateOf(false) }
-    var showGoTo by remember { mutableStateOf(false) }
+    var showPages by rememberSaveable { mutableStateOf(false) }
+    var pagesExpanded by rememberSaveable { mutableStateOf(false) }
+    var selectedPages by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var confirmDeletePages by remember { mutableStateOf(false) }
+    var showStudyPages by remember { mutableStateOf(false) }
+    val closePages: () -> Unit = {
+        showPages = false
+        pagesExpanded = false
+        selectedPages = emptySet()
+    }
     var jumpPage by remember { mutableIntStateOf(0) }
     var jumpNonce by remember { mutableIntStateOf(0) }
     var textEditor by remember { mutableStateOf<TextEditorState?>(null) }
@@ -290,20 +304,31 @@ fun PdfViewerScreen(
     }
 
     val documentUri = document?.uriString
-    LaunchedEffect(documentUri) {
+    val pageLayout = document?.pageLayout
+    // Re-opening when the page arrangement changes is what makes a deleted, moved or inserted page
+    // show up straight away, on the page where the change happened.
+    LaunchedEffect(documentUri, pageLayout) {
         val uriString = documentUri ?: return@LaunchedEffect
-        initialPage = viewModel.resolveInitialPage()
+        initialPage = viewModel.pendingPage.value ?: viewModel.resolveInitialPage()
         currentPage = initialPage
         activePage = initialPage
-        val s = PdfSourceCache.openIfNeeded(context, documentId, uriString)
-        if (s != null) source = s else openFailed = true
+        selectedPages = emptySet()
+        viewModel.clearPendingPage()
+        val s = PdfSourceCache.openIfNeeded(context, documentId, uriString, pageLayout)
+        if (s != null) {
+            viewModel.resetPages()
+            source = s
+            openFailed = false
+        } else {
+            openFailed = true
+        }
     }
     LaunchedEffect(openTabIds, source) {
         if (source == null) return@LaunchedEffect
         for (id in openTabIds) {
             if (id == documentId || PdfSourceCache.get(id) != null) continue
-            val uri = repository.getDocument(id)?.uriString ?: continue
-            PdfSourceCache.openIfNeeded(context, id, uri)
+            val doc = repository.getDocument(id) ?: continue
+            PdfSourceCache.openIfNeeded(context, id, doc.uriString, doc.pageLayout)
             delay(300)
         }
     }
@@ -349,10 +374,16 @@ fun PdfViewerScreen(
         if (toolState.mode != ToolMode.TEXT) commitInlineText()
     }
     BackHandler(enabled = textEditor != null) { commitInlineText() }
+    BackHandler(enabled = showPages) { closePages() }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/pdf")
-    ) { uri -> if (uri != null) viewModel.exportTo(context, uri) }
+    ) { uri ->
+        if (uri != null) {
+            val current = source
+            if (current != null) viewModel.exportTo(context, current, uri)
+        }
+    }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -381,6 +412,20 @@ fun PdfViewerScreen(
                     selectId = image.id
                     selectNonce++
                 }
+            }
+        }
+    }
+
+    val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val anchor = selectedPages.maxOrNull() ?: activePage
+            scope.launch {
+                val info = app.repository.importPagePdf(uri).getOrNull()
+                val done = info != null && viewModel.insertPdfAfter(anchor, info.uriString, info.pageCount)
+                snackbarHostState.showSnackbar(
+                    context.getString(if (done) R.string.pages_inserted_pdf else R.string.page_insert_failed)
+                )
+                if (done) selectedPages = emptySet()
             }
         }
     }
@@ -631,7 +676,7 @@ fun PdfViewerScreen(
                     CompactToolbar(
                         edge = edge,
                         pageLabel = stringResource(R.string.page_indicator, currentPage + 1, pageCount),
-                        onPageClick = { if (pageCount > 0) showGoTo = true },
+                        onPageClick = { if (pageCount > 0) showPages = true },
                         canUndo = activeState?.canUndo == true,
                         canRedo = activeState?.canRedo == true,
                         toolState = toolState,
@@ -763,6 +808,95 @@ fun PdfViewerScreen(
                     }
                 }
             }
+            // Page panel: thumbnails over the document. The scrim takes the taps, so nothing is drawn
+            // on the page behind the panel, and tapping beside the panel closes it.
+            AnimatedVisibility(
+                visible = showPages,
+                modifier = Modifier.fillMaxSize(),
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.16f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { closePages() }
+                )
+            }
+            val panelOnRight = edge != ToolbarEdge.RIGHT
+            AnimatedVisibility(
+                visible = showPages,
+                modifier = Modifier.align(
+                    if (panelOnRight) AbsoluteAlignment.CenterRight else AbsoluteAlignment.CenterLeft
+                ),
+                enter = slideInHorizontally { if (panelOnRight) it else -it } + fadeIn(),
+                exit = slideOutHorizontally { if (panelOnRight) it else -it } + fadeOut()
+            ) {
+                PagePanel(
+                    source = source,
+                    pageCount = pageCount,
+                    currentPage = activePage,
+                    selected = selectedPages,
+                    expanded = pagesExpanded,
+                    clipboardCount = clipboardCount,
+                    cacheKey = "$documentId:${pageLayout.hashCode()}:$pageCount",
+                    onExpandedChange = { pagesExpanded = it },
+                    onClose = { closePages() },
+                    onJump = { page ->
+                        jumpPage = page
+                        jumpNonce++
+                        closePages()
+                    },
+                    onSelectionChange = { selectedPages = it },
+                    onDelete = { confirmDeletePages = true },
+                    onCut = {
+                        val pages = selectedPages
+                        scope.launch {
+                            val done = viewModel.cutPages(pages)
+                            if (done) selectedPages = emptySet()
+                            val result = snackbarHostState.showSnackbar(
+                                message = context.getString(if (done) R.string.pages_cut else R.string.page_op_failed),
+                                actionLabel = if (done) context.getString(R.string.undo) else null,
+                                withDismissAction = done,
+                                duration = SnackbarDuration.Long
+                            )
+                            if (done && result == SnackbarResult.ActionPerformed) {
+                                viewModel.undoPageChange()
+                                snackbarHostState.showSnackbar(context.getString(R.string.pages_restored))
+                            }
+                        }
+                    },
+                    onCopy = {
+                        val pages = selectedPages
+                        scope.launch {
+                            val done = viewModel.copyPages(pages)
+                            if (done) selectedPages = emptySet()
+                            snackbarHostState.showSnackbar(
+                                context.getString(if (done) R.string.pages_copied else R.string.page_op_failed)
+                            )
+                        }
+                    },
+                    onPaste = {
+                        val anchor = selectedPages.maxOrNull() ?: activePage
+                        scope.launch {
+                            val done = viewModel.pasteAfter(anchor)
+                            if (done) selectedPages = emptySet()
+                            snackbarHostState.showSnackbar(
+                                context.getString(if (done) R.string.pages_pasted else R.string.page_op_failed)
+                            )
+                        }
+                    },
+                    onInsertPdf = { pdfPicker.launch(arrayOf("application/pdf")) },
+                    onInsertStudyPage = { showStudyPages = true },
+                    modifier = Modifier
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(8.dp)
+                )
+            }
         }
     }
 
@@ -806,19 +940,6 @@ fun PdfViewerScreen(
         )
     }
 
-    if (showGoTo && pageCount > 0) {
-        GoToPageDialog(
-            currentPage = currentPage,
-            pageCount = pageCount,
-            onDismiss = { showGoTo = false },
-            onGo = { page ->
-                jumpPage = page
-                jumpNonce++
-                showGoTo = false
-            }
-        )
-    }
-
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
@@ -832,6 +953,57 @@ fun PdfViewerScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmClear = false }) { Text(stringResource(R.string.cancel)) }
+            }
+        )
+    }
+
+    if (confirmDeletePages) {
+        AlertDialog(
+            onDismissRequest = { confirmDeletePages = false },
+            title = { Text(stringResource(R.string.pages_delete_title)) },
+            text = { Text(stringResource(R.string.pages_delete_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val pages = selectedPages
+                    confirmDeletePages = false
+                    scope.launch {
+                        val done = viewModel.deletePages(pages)
+                        if (done) selectedPages = emptySet()
+                        val result = snackbarHostState.showSnackbar(
+                            message = context.getString(if (done) R.string.pages_deleted else R.string.page_op_failed),
+                            actionLabel = if (done) context.getString(R.string.undo) else null,
+                            withDismissAction = done,
+                            duration = SnackbarDuration.Long
+                        )
+                        if (done && result == SnackbarResult.ActionPerformed) {
+                            viewModel.undoPageChange()
+                            snackbarHostState.showSnackbar(context.getString(R.string.pages_restored))
+                        }
+                    }
+                }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeletePages = false }) { Text(stringResource(R.string.cancel)) }
+            }
+        )
+    }
+
+    if (showStudyPages) {
+        StudyPageDialog(
+            onDismiss = { showStudyPages = false },
+            onPick = { style ->
+                showStudyPages = false
+                val anchor = selectedPages.maxOrNull() ?: activePage
+                val anchorSize = source?.pageSize(anchor)
+                val widthPt = anchorSize?.width ?: 595f
+                val heightPt = anchorSize?.height ?: 842f
+                scope.launch {
+                    val done = viewModel.insertStudyPageAfter(anchor, style, widthPt, heightPt)
+                    if (done) selectedPages = emptySet()
+                    snackbarHostState.showSnackbar(
+                        context.getString(if (done) R.string.pages_inserted_study else R.string.page_op_failed)
+                    )
+                }
             }
         )
     }

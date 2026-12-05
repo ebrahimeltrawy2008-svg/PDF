@@ -9,10 +9,27 @@ object PdfSourceCache {
 
     fun get(id: Long): PdfPageSource? = synchronized(map) { map[id] }
 
-    suspend fun openIfNeeded(context: Context, id: Long, uri: String): PdfPageSource? {
-        synchronized(map) { map[id] }?.let { return it }
-        val s = PdfPageSource(context.applicationContext, Uri.parse(uri))
-        if (!s.open()) { s.close(); return null }
+    /**
+     * Returns the open source for [id], opening it if needed. [layoutJson] is the document's stored page
+     * layout; a source opened with an older layout is replaced, so a page that was deleted, moved or
+     * inserted never shows the previous arrangement.
+     */
+    suspend fun openIfNeeded(
+        context: Context,
+        id: Long,
+        uri: String,
+        layoutJson: String? = null
+    ): PdfPageSource? {
+        val version = (layoutJson ?: "").hashCode()
+        synchronized(map) { map[id] }?.let { existing ->
+            if (existing.layoutVersion == version) return existing
+            remove(id)
+        }
+        val s = PdfPageSource(context.applicationContext, Uri.parse(uri), layoutJson)
+        if (!s.open()) {
+            s.close()
+            return null
+        }
         val evicted = ArrayList<PdfPageSource>()
         var existing: PdfPageSource? = null
         synchronized(map) {
@@ -27,7 +44,10 @@ object PdfSourceCache {
         }
         evicted.forEach { it.close() }
         val ex = existing
-        if (ex != null) { s.close(); return ex }
+        if (ex != null) {
+            s.close()
+            return ex
+        }
         return s
     }
 
@@ -42,7 +62,10 @@ object PdfSourceCache {
             val iter = map.entries.iterator()
             while (iter.hasNext()) {
                 val e = iter.next()
-                if (e.key != keepId) { toClose.add(e.value); iter.remove() }
+                if (e.key != keepId) {
+                    toClose.add(e.value)
+                    iter.remove()
+                }
             }
         }
         toClose.forEach { it.close() }
