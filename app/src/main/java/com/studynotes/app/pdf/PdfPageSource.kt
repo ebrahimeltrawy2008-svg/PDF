@@ -368,7 +368,11 @@ private object PageBitmaps {
     fun evictAll() = cache.evictAll()
 
     private fun budgetBytes(): Int {
-        val budget = Runtime.getRuntime().maxMemory() / 5L
-        return budget.coerceIn(24L * 1024 * 1024, 80L * 1024 * 1024).toInt()
+        // Enough for the pages around the reader (a page is roughly 8-12 MB), still a fixed share of
+        // the heap so a 3 GB tablet never runs out. Three pages were not enough: the view keeps the
+        // page above, the page below and the two either side of the seam, and a smaller budget made
+        // them push each other out, which is what re-rendered a page over and over.
+        val budget = Runtime.getRuntime().maxMemory() / 4L
+        return budget.coerceIn(32L * 1024 * 1024, 96L * 1024 * 1024).toInt()
     }
 }

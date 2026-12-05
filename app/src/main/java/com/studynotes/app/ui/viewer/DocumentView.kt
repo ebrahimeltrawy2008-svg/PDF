@@ -189,6 +189,14 @@ class DocumentView @JvmOverloads constructor(
 
     private val ink = InkRenderer()
     private val baseJobs = HashMap<Int, Job>()
+
+    /**
+     * The last page image drawn for each page near the viewport. Keeping it means a page that the
+     * shared cache dropped is still drawn from memory instead of flashing white, and it is not
+     * rendered a second time while it is on screen.
+     */
+    private val lastBase = HashMap<Int, Bitmap>()
+    private val baseAttemptAt = HashMap<Int, Long>()
     private val detailJobs = HashMap<Int, Job>()
     private val details = HashMap<Int, DetailTile>()
 
@@ -482,6 +490,8 @@ class DocumentView @JvmOverloads constructor(
     private fun cancelJobs() {
         baseJobs.values.forEach { it.cancel() }
         baseJobs.clear()
+        lastBase.clear()
+        baseAttemptAt.clear()
         detailJobs.values.forEach { it.cancel() }
         detailJobs.clear()
     }
@@ -629,8 +639,13 @@ class DocumentView @JvmOverloads constructor(
         dst.set(sx, sy, sx + sw, sy + sh)
         canvas.drawRect(dst, paperPaint)
 
-        val bitmap = src.cached(i, baseWidthPx)
-        if (bitmap != null) canvas.drawBitmap(bitmap, null, dst, bitmapPaint) else requestBase(src, i)
+        val bitmap = src.cached(i, baseWidthPx) ?: lastBase[i]
+        if (bitmap != null) {
+            lastBase[i] = bitmap
+            canvas.drawBitmap(bitmap, null, dst, bitmapPaint)
+        } else {
+            requestBase(src, i)
+        }
 
         details[i]?.let { t ->
             if (abs(t.zoom - zoom) <= t.zoom * 0.02f) {
@@ -882,6 +897,11 @@ class DocumentView @JvmOverloads constructor(
 
     private fun requestBase(src: PdfPageSource, i: Int) {
         if (baseJobs[i]?.isActive == true) return
+        // A page that cannot be rendered is not retried on every frame: that loop is what made a page
+        // flicker white over and over while the reader sat between two pages.
+        val now = SystemClock.uptimeMillis()
+        if (now - (baseAttemptAt[i] ?: 0L) < 250L) return
+        baseAttemptAt[i] = now
         val width = baseWidthPx
         baseJobs[i] = scope.launch {
             src.renderBase(i, width)
@@ -900,10 +920,14 @@ class DocumentView @JvmOverloads constructor(
                 iterator.remove()
             }
         }
+        // Pages far from the viewport are let go, so memory follows the reader.
+        lastBase.keys.filter { it < first - 1 || it > last + 1 }.forEach { lastBase.remove(it) }
+        baseAttemptAt.keys.filter { it < first - 3 || it > last + 3 }.forEach { baseAttemptAt.remove(it) }
         val lo = max(0, first - 1)
         val hi = min(pageCount - 1, last + 1)
         for (p in lo..hi) {
-            if (src.cached(p, baseWidthPx) == null) requestBase(src, p)
+            // A page already on screen is not rendered again.
+            if (lastBase[p] == null && src.cached(p, baseWidthPx) == null) requestBase(src, p)
         }
     }
 
