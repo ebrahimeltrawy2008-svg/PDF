@@ -87,22 +87,93 @@ import kotlinx.coroutines.withContext
 
 private const val THUMB_WIDTH_PX = 260
 
-/** Small page images for the panel, kept apart from the page cache so browsing thumbnails never
- *  pushes the pages being read out of memory. */
+/**
+ * Small page images for the panel, kept apart from the page cache so browsing thumbnails never
+ * pushes the pages being read out of memory.
+ *
+ * A thumbnail is rendered once: it is kept in a small memory cache for the session and written to the
+ * app's cache directory, so the panel opens instantly on the next visit instead of rendering every
+ * page again. The directory is capped and pruned, and any file problem just falls back to rendering.
+ */
 private object PageThumbs {
+    private const val DISK_BUDGET_BYTES = 24L * 1024 * 1024
+    private const val DISK_MAX_FILES = 600
+
     private val cache = object : LruCache<String, Bitmap>(14 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
 
+    @Volatile
+    private var dir: java.io.File? = null
+
     private fun key(cacheKey: String, index: Int, widthPx: Int) = "$cacheKey#$index@$widthPx"
+
+    private fun fileName(cacheKey: String, index: Int, widthPx: Int) =
+        "${cacheKey.hashCode().toUInt().toString(16)}-$index-$widthPx.jpg"
+
+    private fun ensureDir(context: android.content.Context): java.io.File? {
+        dir?.let { return it }
+        val made = runCatching {
+            java.io.File(context.cacheDir, "page-thumbs").apply { if (!exists()) mkdirs() }
+        }.getOrNull()
+        if (made != null && made.isDirectory) dir = made
+        return dir
+    }
 
     fun peek(cacheKey: String, index: Int, widthPx: Int): Bitmap? = cache.get(key(cacheKey, index, widthPx))
 
-    suspend fun load(source: PdfPageSource, cacheKey: String, index: Int, widthPx: Int): Bitmap? {
+    suspend fun load(
+        context: android.content.Context,
+        source: PdfPageSource,
+        cacheKey: String,
+        index: Int,
+        widthPx: Int
+    ): Bitmap? {
         val k = key(cacheKey, index, widthPx)
         cache.get(k)?.let { return it }
         return withContext(Dispatchers.IO) {
-            cache.get(k) ?: source.renderThumb(index, widthPx)?.also { cache.put(k, it) }
+            cache.get(k) ?: readDisk(context, fileName(cacheKey, index, widthPx))?.also { cache.put(k, it) }
+                ?: source.renderThumb(index, widthPx)?.also { bitmap ->
+                    cache.put(k, bitmap)
+                    writeDisk(context, fileName(cacheKey, index, widthPx), bitmap)
+                }
+        }
+    }
+
+    private fun readDisk(context: android.content.Context, name: String): Bitmap? = runCatching {
+        val folder = ensureDir(context) ?: return null
+        val file = java.io.File(folder, name)
+        if (!file.isFile) return null
+        android.graphics.BitmapFactory.decodeFile(file.absolutePath)
+    }.getOrNull()
+
+    private fun writeDisk(context: android.content.Context, name: String, bitmap: Bitmap) {
+        runCatching {
+            val folder = ensureDir(context) ?: return
+            val file = java.io.File(folder, name)
+            if (!file.isFile) {
+                file.outputStream().use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                }
+            }
+            prune(folder)
+        }
+    }
+
+    /** Keeps the thumbnail folder under its budget: oldest files go first. */
+    private fun prune(folder: java.io.File) {
+        runCatching {
+            val files = folder.listFiles() ?: return
+            if (files.size <= DISK_MAX_FILES) return
+            val ordered = files.sortedBy { it.lastModified() }
+            var count = ordered.size
+            var total = ordered.sumOf { it.length() }
+            for (file in ordered) {
+                if (count <= DISK_MAX_FILES / 2 && total <= DISK_BUDGET_BYTES) break
+                total -= file.length()
+                count--
+                file.delete()
+            }
         }
     }
 }
@@ -423,8 +494,11 @@ private fun PageCell(
     var bitmap by remember(cacheKey, page) {
         mutableStateOf(PageThumbs.peek(cacheKey, page, THUMB_WIDTH_PX))
     }
+    val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(cacheKey, page) {
-        if (bitmap == null && source != null) bitmap = PageThumbs.load(source, cacheKey, page, THUMB_WIDTH_PX)
+        if (bitmap == null && source != null) {
+            bitmap = PageThumbs.load(context, source, cacheKey, page, THUMB_WIDTH_PX)
+        }
     }
     var menuOpen by remember { mutableStateOf(false) }
 

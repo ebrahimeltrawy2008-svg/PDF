@@ -27,7 +27,10 @@ import kotlin.math.roundToInt
  * moving or inserting pages never touches the PDF file and never disturbs the pages themselves.
  *
  * All renderer access is serialized by a mutex, page bitmaps are kept in an LRU cache bounded by
- * memory, and sharp zoomed regions are rendered on demand with [renderRegion].
+ * memory, and sharp zoomed regions are rendered on demand with [renderRegion]. A page that cannot be
+ * rendered at the requested size is rendered smaller rather than left blank, and a source whose files
+ * were released is opened again on the next page request, so the reader never sees a white page where
+ * a page should be.
  */
 class PdfPageSource(
     context: Context,
@@ -50,63 +53,88 @@ class PdfPageSource(
     @Volatile
     private var sizes: List<SizeF> = emptyList()
 
+    /** Guards [closed] and [generation]; never held while rendering. */
+    private val stateLock = Any()
+
     @Volatile
     private var closed = false
+
+    /** Bumped every time the files are released, so a late release never closes freshly opened files. */
+    private var generation = 0
 
     /** Identifies the layout this source was opened with, so a changed layout is never served stale. */
     val layoutVersion: Int = (layoutJson ?: "").hashCode()
 
     val pageCount: Int get() = sizes.size
 
-    private val cache = object : LruCache<String, Bitmap>(cacheBytes()) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
-    }
+    /** True while the files are released. The reader can still use this source: it reopens on demand. */
+    val isClosed: Boolean get() = synchronized(stateLock) { closed }
+
 
     suspend fun open(): Boolean = withContext(Dispatchers.IO) {
+        mutex.withLock { openLocked() }
+    }
+
+    /**
+     * Opens the files again when something released them. Without this a page whose source was closed
+     * while it was on screen (cache eviction, a tab closed, a document migrated) would stay blank for
+     * good while its ink kept drawing over the empty page.
+     */
+    private suspend fun ensureOpen() {
+        if (!isClosed) return
         mutex.withLock {
-            try {
-                val own = openFile(null)
-                if (own == null) {
-                    releaseLocked()
-                    return@withLock false
-                }
-                val list = PageLayouts.parse(layoutJson, own.renderer.pageCount)
-                if (list.isEmpty()) {
-                    releaseLocked()
-                    return@withLock false
-                }
-                val measured = ArrayList<SizeF>(list.size)
-                for (ref in list) {
-                    measured.add(
-                        if (ref.isTemplate) {
-                            SizeF(
-                                if (ref.widthPt > 1f) ref.widthPt else 595f,
-                                if (ref.heightPt > 1f) ref.heightPt else 842f
-                            )
-                        } else {
-                            val renderer = openFile(ref.source)?.renderer
-                            if (renderer != null && ref.index in 0 until renderer.pageCount) {
-                                renderer.openPage(ref.index).use { page ->
-                                    SizeF(page.width.toFloat(), page.height.toFloat())
-                                }
-                            } else {
-                                SizeF(595f, 842f)
+            if (!isClosed) return
+            synchronized(stateLock) {
+                closed = false
+                generation++
+            }
+            openLocked()
+        }
+    }
+
+    private fun openLocked(): Boolean {
+        return try {
+            val own = openFile(null)
+            if (own == null) {
+                releaseLocked()
+                return false
+            }
+            val list = PageLayouts.parse(layoutJson, own.renderer.pageCount)
+            if (list.isEmpty()) {
+                releaseLocked()
+                return false
+            }
+            val measured = ArrayList<SizeF>(list.size)
+            for (ref in list) {
+                measured.add(
+                    if (ref.isTemplate) {
+                        SizeF(
+                            if (ref.widthPt > 1f) ref.widthPt else 595f,
+                            if (ref.heightPt > 1f) ref.heightPt else 842f
+                        )
+                    } else {
+                        val renderer = openFile(ref.source)?.renderer
+                        if (renderer != null && ref.index in 0 until renderer.pageCount) {
+                            renderer.openPage(ref.index).use { page ->
+                                SizeF(page.width.toFloat(), page.height.toFloat())
                             }
+                        } else {
+                            SizeF(595f, 842f)
                         }
-                    )
-                }
-                refs = list
-                sizes = measured
-                if (closed) {
-                    releaseLocked()
-                    false
-                } else {
-                    true
-                }
-            } catch (e: Exception) {
+                    }
+                )
+            }
+            refs = list
+            sizes = measured
+            if (isClosed) {
                 releaseLocked()
                 false
+            } else {
+                true
             }
+        } catch (e: Exception) {
+            releaseLocked()
+            false
         }
     }
 
@@ -115,17 +143,18 @@ class PdfPageSource(
 
     fun cached(index: Int, widthPx: Int): Bitmap? {
         val ref = refs.getOrNull(index) ?: return null
-        return cache.get(keyFor(ref, widthPx))
+        return PageBitmaps.get(keyFor(ref, widthPx))
     }
 
     suspend fun renderBase(index: Int, widthPx: Int): Bitmap? {
+        ensureOpen()
         val ref = refs.getOrNull(index) ?: return null
         val key = keyFor(ref, widthPx)
-        cache.get(key)?.let { return it }
+        PageBitmaps.get(key)?.let { return it }
         return withContext(Dispatchers.IO) {
             mutex.withLock {
-                cache.get(key) ?: renderLocked(ref, widthPx, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)?.also {
-                    cache.put(key, it)
+                PageBitmaps.get(key) ?: renderLocked(ref, widthPx, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)?.also {
+                    PageBitmaps.put(key, it)
                 }
             }
         }
@@ -133,6 +162,7 @@ class PdfPageSource(
 
     /** A small page image for the page panel. Not kept in the page cache, so thumbnails never push out page bitmaps. */
     suspend fun renderThumb(index: Int, widthPx: Int): Bitmap? {
+        ensureOpen()
         val ref = refs.getOrNull(index) ?: return null
         return withContext(Dispatchers.IO) {
             mutex.withLock { renderLocked(ref, widthPx, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) }
@@ -141,6 +171,7 @@ class PdfPageSource(
 
     /** A page rendered for writing into an exported PDF. Not cached. */
     suspend fun renderForExport(index: Int, widthPx: Int): Bitmap? {
+        ensureOpen()
         val ref = refs.getOrNull(index) ?: return null
         return withContext(Dispatchers.IO) {
             mutex.withLock { renderLocked(ref, widthPx, PdfRenderer.Page.RENDER_MODE_FOR_PRINT) }
@@ -158,40 +189,50 @@ class PdfPageSource(
         top: Int,
         width: Int,
         height: Int
-    ): Bitmap? = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            val ref = refs.getOrNull(index) ?: return@withLock null
-            if (width <= 0 || height <= 0) return@withLock null
-            if (ref.isTemplate) {
-                return@withLock renderTemplateRegion(ref, pageScreenWidth, left, top, width, height)
-            }
-            val pdf = files[ref.source ?: ""]?.renderer ?: return@withLock null
-            if (ref.index !in 0 until pdf.pageCount) return@withLock null
-            try {
-                pdf.openPage(ref.index).use { page ->
-                    val scale = pageScreenWidth / page.width
-                    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                    bitmap.eraseColor(Color.WHITE)
-                    val matrix = Matrix()
-                    matrix.setScale(scale, scale)
-                    matrix.postTranslate(-left.toFloat(), -top.toFloat())
-                    page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    bitmap
+    ): Bitmap? {
+        ensureOpen()
+        return withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val ref = refs.getOrNull(index) ?: return@withLock null
+                if (width <= 0 || height <= 0) return@withLock null
+                if (ref.isTemplate) {
+                    return@withLock renderTemplateRegion(ref, pageScreenWidth, left, top, width, height)
                 }
-            } catch (e: OutOfMemoryError) {
-                cache.evictAll()
-                null
-            } catch (e: Exception) {
-                null
+                val pdf = files[ref.source ?: ""]?.renderer ?: return@withLock null
+                if (ref.index !in 0 until pdf.pageCount) return@withLock null
+                try {
+                    pdf.openPage(ref.index).use { page ->
+                        val scale = pageScreenWidth / page.width
+                        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                        bitmap.eraseColor(Color.WHITE)
+                        val matrix = Matrix()
+                        matrix.setScale(scale, scale)
+                        matrix.postTranslate(-left.toFloat(), -top.toFloat())
+                        page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        bitmap
+                    }
+                } catch (e: OutOfMemoryError) {
+                    PageBitmaps.evictAll()
+                    null
+                } catch (e: Exception) {
+                    null
+                }
             }
         }
     }
 
     fun close() {
-        closed = true
-        cache.evictAll()
+        val gen: Int
+        synchronized(stateLock) {
+            if (closed) return
+            closed = true
+            gen = ++generation
+        }
         closeScope.launch {
-            mutex.withLock { releaseLocked() }
+            mutex.withLock {
+                val stale = synchronized(stateLock) { generation != gen }
+                if (!stale) releaseLocked()
+            }
         }
     }
 
@@ -220,21 +261,35 @@ class PdfPageSource(
         if (ref.isTemplate) return renderTemplate(ref, widthPx)
         val pdf = files[ref.source ?: ""]?.renderer ?: return null
         if (ref.index !in 0 until pdf.pageCount) return null
-        return try {
-            pdf.openPage(ref.index).use { page ->
-                val scale = widthPx.toFloat() / page.width
-                val height = (page.height * scale).roundToInt().coerceAtLeast(1)
-                val bitmap = Bitmap.createBitmap(widthPx, height, Bitmap.Config.ARGB_8888)
-                bitmap.eraseColor(Color.WHITE)
-                page.render(bitmap, null, null, mode)
-                bitmap
-            }
-        } catch (e: OutOfMemoryError) {
-            cache.evictAll()
-            null
-        } catch (e: Exception) {
-            null
+        return renderPage(pdf, ref.index, widthPx, mode)
+    }
+
+    /**
+     * Renders one page. If the full size does not fit in memory the page is rendered at half size
+     * instead: a softer page is always better than the white page a failed render would leave.
+     */
+    private fun renderPage(pdf: PdfRenderer, pageIndex: Int, widthPx: Int, mode: Int): Bitmap? {
+        val full = drawPage(pdf, pageIndex, widthPx, mode)
+        if (full != null) return full
+        val smaller = (widthPx / 2).coerceAtLeast(256)
+        return if (smaller < widthPx) drawPage(pdf, pageIndex, smaller, mode) else null
+    }
+
+    private fun drawPage(pdf: PdfRenderer, pageIndex: Int, widthPx: Int, mode: Int): Bitmap? = try {
+        pdf.openPage(pageIndex).use { page ->
+            val scale = widthPx.toFloat() / page.width
+            val height = (page.height * scale).roundToInt().coerceAtLeast(1)
+            val bitmap = Bitmap.createBitmap(widthPx, height, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(Color.WHITE)
+            page.render(bitmap, null, null, mode)
+            bitmap
         }
+    } catch (e: OutOfMemoryError) {
+        // Free what this document holds before trying again at a smaller size.
+        PageBitmaps.evictAll()
+        null
+    } catch (e: Exception) {
+        null
     }
 
     private fun renderTemplate(ref: PageRef, widthPx: Int): Bitmap? = try {
@@ -246,7 +301,7 @@ class PdfPageSource(
         StudyPageTemplates.draw(Canvas(bitmap), widthPx.toFloat(), height.toFloat(), ref.template)
         bitmap
     } catch (e: OutOfMemoryError) {
-        cache.evictAll()
+        PageBitmaps.evictAll()
         null
     } catch (e: Exception) {
         null
@@ -269,7 +324,7 @@ class PdfPageSource(
         StudyPageTemplates.draw(canvas, pageScreenWidth, pageScreenWidth * heightPt / widthPt, ref.template)
         bitmap
     } catch (e: OutOfMemoryError) {
-        cache.evictAll()
+        PageBitmaps.evictAll()
         null
     } catch (e: Exception) {
         null
@@ -284,15 +339,36 @@ class PdfPageSource(
     }
 
     private fun keyFor(ref: PageRef, widthPx: Int): String = if (ref.isTemplate) {
-        "t:${ref.template}:${ref.widthPt}:${ref.heightPt}@$widthPx"
+        "$uri|t:${ref.template}:${ref.widthPt}:${ref.heightPt}@$widthPx"
     } else {
-        "p:${ref.source ?: ""}:${ref.index}@$widthPx"
+        "$uri|p:${ref.source ?: ""}:${ref.index}@$widthPx"
     }
 
-    private companion object {
-        fun cacheBytes(): Int {
-            val budget = Runtime.getRuntime().maxMemory() / 5L
-            return budget.coerceIn(24L * 1024 * 1024, 160L * 1024 * 1024).toInt()
-        }
+}
+
+/**
+ * Every open document's rendered pages, in one bounded cache.
+ *
+ * One shared budget instead of one per open file: the document being read gets all of it, so the pages
+ * around the reader stay rendered and are never drawn twice, while a tablet with 3 GB of memory never
+ * holds more than a fixed share of the heap. Entries are keyed by file, page and size, so a page that
+ * did not change is reused after a reorder or a reopen.
+ */
+private object PageBitmaps {
+    private val cache = object : LruCache<String, Bitmap>(budgetBytes()) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
+
+    fun get(key: String): Bitmap? = cache.get(key)
+
+    fun put(key: String, value: Bitmap) {
+        cache.put(key, value)
+    }
+
+    fun evictAll() = cache.evictAll()
+
+    private fun budgetBytes(): Int {
+        val budget = Runtime.getRuntime().maxMemory() / 5L
+        return budget.coerceIn(24L * 1024 * 1024, 80L * 1024 * 1024).toInt()
     }
 }

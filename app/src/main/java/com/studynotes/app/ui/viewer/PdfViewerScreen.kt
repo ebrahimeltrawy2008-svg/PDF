@@ -310,6 +310,11 @@ fun PdfViewerScreen(
 
     val documentUri = document?.uriString
     val pageLayout = document?.pageLayout
+    // The document on screen owns its source: the cache never closes it while the reader is here.
+    DisposableEffect(documentId) {
+        PdfSourceCache.setInUse(documentId)
+        onDispose { PdfSourceCache.setInUse(null) }
+    }
     // Re-opening when the page arrangement changes is what makes a deleted, moved or inserted page
     // show up straight away, on the page where the change happened.
     LaunchedEffect(documentUri, pageLayout) {
@@ -324,13 +329,16 @@ fun PdfViewerScreen(
             viewModel.resetPages()
             source = s
             openFailed = false
-        } else {
+        } else if (source == null || source?.isClosed == true) {
+            // Nothing usable to show: report it. Otherwise the page already on screen stays.
             openFailed = true
         }
     }
     LaunchedEffect(openTabIds, source) {
         if (source == null) return@LaunchedEffect
-        for (id in openTabIds) {
+        // Only the tabs next to this one are kept warm: opening every tab would push the file being
+        // read out of the cache and cost memory the tablet does not have.
+        for (id in openTabIds.take(3)) {
             if (id == documentId || PdfSourceCache.get(id) != null) continue
             val doc = repository.getDocument(id) ?: continue
             PdfSourceCache.openIfNeeded(context, id, doc.uriString, doc.pageLayout)
