@@ -129,6 +129,8 @@ import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+private enum class InsertKind { PASTE, PDF, STUDY }
+
 private data class TextEditorState(
     val page: Int,
     val existing: TextData?,
@@ -176,7 +178,10 @@ fun PdfViewerScreen(
     var showPages by rememberSaveable { mutableStateOf(false) }
     var pagesExpanded by rememberSaveable { mutableStateOf(false) }
     var selectedPages by remember { mutableStateOf<Set<Int>>(emptySet()) }
-    var confirmDeletePages by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var askInsert by remember { mutableStateOf<InsertKind?>(null) }
+    var pendingPdfAt by remember { mutableIntStateOf(1) }
+    var pendingStudyAt by remember { mutableIntStateOf(1) }
     var showStudyPages by remember { mutableStateOf(false) }
     val closePages: () -> Unit = {
         showPages = false
@@ -418,14 +423,67 @@ fun PdfViewerScreen(
 
     val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            val anchor = selectedPages.maxOrNull() ?: activePage
+            val at = pendingPdfAt
             scope.launch {
                 val info = app.repository.importPagePdf(uri).getOrNull()
-                val done = info != null && viewModel.insertPdfAfter(anchor, info.uriString, info.pageCount)
+                val done = info != null && viewModel.insertPdfAt(at, info.uriString, info.pageCount)
                 snackbarHostState.showSnackbar(
                     context.getString(if (done) R.string.pages_inserted_pdf else R.string.page_insert_failed)
                 )
                 if (done) selectedPages = emptySet()
+            }
+        }
+    }
+
+    val runPasteAt: (Int) -> Unit = { at ->
+        scope.launch {
+            val done = viewModel.pasteAt(at)
+            selectedPages = emptySet()
+            snackbarHostState.showSnackbar(
+                context.getString(if (done) R.string.pages_pasted else R.string.page_op_failed)
+            )
+        }
+    }
+    val runCut: (Set<Int>) -> Unit = { pages ->
+        scope.launch {
+            val done = viewModel.cutPages(pages)
+            if (done) selectedPages = emptySet()
+            val result = snackbarHostState.showSnackbar(
+                message = context.getString(if (done) R.string.pages_cut else R.string.page_op_failed),
+                actionLabel = if (done) context.getString(R.string.undo) else null,
+                withDismissAction = done,
+                duration = SnackbarDuration.Long
+            )
+            if (done && result == SnackbarResult.ActionPerformed) {
+                viewModel.undoPageChange()
+                snackbarHostState.showSnackbar(context.getString(R.string.pages_restored))
+            }
+        }
+    }
+    val runCopy: (Set<Int>) -> Unit = { pages ->
+        scope.launch {
+            val done = viewModel.copyPages(pages)
+            if (done) selectedPages = emptySet()
+            snackbarHostState.showSnackbar(
+                context.getString(if (done) R.string.pages_copied else R.string.page_op_failed)
+            )
+        }
+    }
+    // The first page is the only one with two sides, so adding there asks before or after.
+    val startInsert: (InsertKind, Int) -> Unit = { kind, page ->
+        if (page <= 0) {
+            askInsert = kind
+        } else {
+            when (kind) {
+                InsertKind.PASTE -> runPasteAt(page + 1)
+                InsertKind.PDF -> {
+                    pendingPdfAt = page + 1
+                    pdfPicker.launch(arrayOf("application/pdf"))
+                }
+                InsertKind.STUDY -> {
+                    pendingStudyAt = page + 1
+                    showStudyPages = true
+                }
             }
         }
     }
@@ -851,46 +909,15 @@ fun PdfViewerScreen(
                         closePages()
                     },
                     onSelectionChange = { selectedPages = it },
-                    onDelete = { confirmDeletePages = true },
-                    onCut = {
-                        val pages = selectedPages
-                        scope.launch {
-                            val done = viewModel.cutPages(pages)
-                            if (done) selectedPages = emptySet()
-                            val result = snackbarHostState.showSnackbar(
-                                message = context.getString(if (done) R.string.pages_cut else R.string.page_op_failed),
-                                actionLabel = if (done) context.getString(R.string.undo) else null,
-                                withDismissAction = done,
-                                duration = SnackbarDuration.Long
-                            )
-                            if (done && result == SnackbarResult.ActionPerformed) {
-                                viewModel.undoPageChange()
-                                snackbarHostState.showSnackbar(context.getString(R.string.pages_restored))
-                            }
-                        }
+                    onReorder = { order, focus ->
+                        scope.launch { viewModel.reorderPages(order, focus) }
                     },
-                    onCopy = {
-                        val pages = selectedPages
-                        scope.launch {
-                            val done = viewModel.copyPages(pages)
-                            if (done) selectedPages = emptySet()
-                            snackbarHostState.showSnackbar(
-                                context.getString(if (done) R.string.pages_copied else R.string.page_op_failed)
-                            )
-                        }
-                    },
-                    onPaste = {
-                        val anchor = selectedPages.maxOrNull() ?: activePage
-                        scope.launch {
-                            val done = viewModel.pasteAfter(anchor)
-                            if (done) selectedPages = emptySet()
-                            snackbarHostState.showSnackbar(
-                                context.getString(if (done) R.string.pages_pasted else R.string.page_op_failed)
-                            )
-                        }
-                    },
-                    onInsertPdf = { pdfPicker.launch(arrayOf("application/pdf")) },
-                    onInsertStudyPage = { showStudyPages = true },
+                    onDeletePages = { pages -> pendingDelete = pages },
+                    onCutPages = { pages -> runCut(pages) },
+                    onCopyPages = { pages -> runCopy(pages) },
+                    onPasteAfter = { page -> startInsert(InsertKind.PASTE, page) },
+                    onInsertPdfAfter = { page -> startInsert(InsertKind.PDF, page) },
+                    onInsertStudyPageAfter = { page -> startInsert(InsertKind.STUDY, page) },
                     modifier = Modifier
                         .statusBarsPadding()
                         .navigationBarsPadding()
@@ -957,15 +984,15 @@ fun PdfViewerScreen(
         )
     }
 
-    if (confirmDeletePages) {
+    if (pendingDelete.isNotEmpty()) {
         AlertDialog(
-            onDismissRequest = { confirmDeletePages = false },
+            onDismissRequest = { pendingDelete = emptySet() },
             title = { Text(stringResource(R.string.pages_delete_title)) },
             text = { Text(stringResource(R.string.pages_delete_message)) },
             confirmButton = {
                 TextButton(onClick = {
-                    val pages = selectedPages
-                    confirmDeletePages = false
+                    val pages = pendingDelete
+                    pendingDelete = emptySet()
                     scope.launch {
                         val done = viewModel.deletePages(pages)
                         if (done) selectedPages = emptySet()
@@ -983,7 +1010,7 @@ fun PdfViewerScreen(
                 }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDeletePages = false }) { Text(stringResource(R.string.cancel)) }
+                TextButton(onClick = { pendingDelete = emptySet() }) { Text(stringResource(R.string.cancel)) }
             }
         )
     }
@@ -993,16 +1020,43 @@ fun PdfViewerScreen(
             onDismiss = { showStudyPages = false },
             onPick = { style ->
                 showStudyPages = false
-                val anchor = selectedPages.maxOrNull() ?: activePage
-                val anchorSize = source?.pageSize(anchor)
+                val at = pendingStudyAt
+                val anchorSize = source?.pageSize(at.coerceIn(0, (pageCount - 1).coerceAtLeast(0)))
                 val widthPt = anchorSize?.width ?: 595f
                 val heightPt = anchorSize?.height ?: 842f
                 scope.launch {
-                    val done = viewModel.insertStudyPageAfter(anchor, style, widthPt, heightPt)
+                    val done = viewModel.insertStudyPageAt(at, style, widthPt, heightPt)
                     if (done) selectedPages = emptySet()
                     snackbarHostState.showSnackbar(
                         context.getString(if (done) R.string.pages_inserted_study else R.string.page_op_failed)
                     )
+                }
+            }
+        )
+    }
+
+    val ask = askInsert
+    if (ask != null) {
+        InsertPositionDialog(
+            title = when (ask) {
+                InsertKind.PASTE -> R.string.page_menu_paste
+                InsertKind.PDF -> R.string.page_menu_add_pdf
+                InsertKind.STUDY -> R.string.page_menu_add_study
+            },
+            onDismiss = { askInsert = null },
+            onPick = { before ->
+                askInsert = null
+                val at = if (before) 0 else 1
+                when (ask) {
+                    InsertKind.PASTE -> runPasteAt(at)
+                    InsertKind.PDF -> {
+                        pendingPdfAt = at
+                        pdfPicker.launch(arrayOf("application/pdf"))
+                    }
+                    InsertKind.STUDY -> {
+                        pendingStudyAt = at
+                        showStudyPages = true
+                    }
                 }
             }
         )

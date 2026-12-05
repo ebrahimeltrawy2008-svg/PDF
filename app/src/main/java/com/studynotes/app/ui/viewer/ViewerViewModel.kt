@@ -353,11 +353,11 @@ class ViewerViewModel(
         return deletePages(pages)
     }
 
-    /** Puts the copied pages right after [anchor]. */
-    suspend fun pasteAfter(anchor: Int): Boolean {
+    /** Puts the copied pages at [index] in the page order. */
+    suspend fun pasteAt(index: Int): Boolean {
         val current = currentLayout()
         if (current.isEmpty() || clipboardPages.isEmpty()) return false
-        val at = (anchor.coerceIn(0, current.size - 1) + 1).coerceIn(0, current.size)
+        val at = index.coerceIn(0, current.size)
         val added = clipboardPages.toList()
         val pages = ArrayList<PageRef>(current.size + added.size)
         pages.addAll(current.subList(0, at))
@@ -371,11 +371,11 @@ class ViewerViewModel(
         return applyStructure(pages, moved, at)
     }
 
-    /** Inserts every page of another PDF right after [anchor]. */
-    suspend fun insertPdfAfter(anchor: Int, sourceUri: String, pageCount: Int): Boolean {
+    /** Inserts every page of another PDF at [index] in the page order. */
+    suspend fun insertPdfAt(index: Int, sourceUri: String, pageCount: Int): Boolean {
         val current = currentLayout()
         if (current.isEmpty() || pageCount <= 0) return false
-        val at = (anchor.coerceIn(0, current.size - 1) + 1).coerceIn(0, current.size)
+        val at = index.coerceIn(0, current.size)
         val added = List(pageCount) { PageRef(kind = PageRef.PDF, source = sourceUri, index = it) }
         val pages = ArrayList<PageRef>(current.size + added.size)
         pages.addAll(current.subList(0, at))
@@ -388,11 +388,11 @@ class ViewerViewModel(
         return applyStructure(pages, moved, at)
     }
 
-    /** Inserts a study page (blank, ruled, squared) right after [anchor]. */
-    suspend fun insertStudyPageAfter(anchor: Int, style: String, widthPt: Float, heightPt: Float): Boolean {
+    /** Inserts a study page (blank, ruled, squared) at [index] in the page order. */
+    suspend fun insertStudyPageAt(index: Int, style: String, widthPt: Float, heightPt: Float): Boolean {
         val current = currentLayout()
         if (current.isEmpty()) return false
-        val at = (anchor.coerceIn(0, current.size - 1) + 1).coerceIn(0, current.size)
+        val at = index.coerceIn(0, current.size)
         val pages = ArrayList<PageRef>(current.size + 1)
         pages.addAll(current.subList(0, at))
         pages.add(PageRef.studyPage(style, widthPt, heightPt))
@@ -402,6 +402,25 @@ class ViewerViewModel(
         for (index in 0 until at) annotations[index]?.let { moved[index] = it }
         for (index in at until current.size) annotations[index]?.let { moved[index + 1] = it }
         return applyStructure(pages, moved, at)
+    }
+
+    /**
+     * Reorders the pages: [order] maps each new position to the position the page had before, and
+     * [focus] is the page the reader was holding, which the view lands on afterwards.
+     */
+    suspend fun reorderPages(order: List<Int>, focus: Int): Boolean {
+        val current = currentLayout()
+        if (current.isEmpty() || order.size != current.size) return false
+        if (order.indices.all { order[it] == it }) return false
+        if (order.any { it !in current.indices } || order.distinct().size != order.size) return false
+        val pages = order.map { current[it] }
+        val annotations = snapshotAllAnnotations()
+        val moved = HashMap<Int, PageAnnotations>()
+        order.forEachIndexed { newPosition, oldPosition ->
+            annotations[oldPosition]?.let { moved[newPosition] = it }
+        }
+        val landing = order.indexOf(focus).let { if (it >= 0) it else 0 }
+        return applyStructure(pages, moved, landing)
     }
 
     /** Puts the document back the way it was before the last page change. */

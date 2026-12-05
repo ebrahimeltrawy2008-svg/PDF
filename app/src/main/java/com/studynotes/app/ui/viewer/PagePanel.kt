@@ -3,13 +3,14 @@ package com.studynotes.app.ui.viewer
 import android.graphics.Bitmap
 import android.util.LruCache
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,13 +35,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,23 +51,33 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.studynotes.app.R
 import com.studynotes.app.pdf.PdfPageSource
 import com.studynotes.app.pdf.StudyPageTemplates
@@ -95,9 +108,12 @@ private object PageThumbs {
 }
 
 /**
- * The page panel: every page of the document as a numbered thumbnail, with the page actions at the
- * bottom. Tapping a page goes to it, long-pressing starts selecting, and a second tap adds or removes
- * a page from the selection. [expanded] makes the panel fill the screen.
+ * The page panel: every page of the document as a numbered thumbnail.
+ *
+ * Tapping a page goes to it. Long-pressing picks the page up: dragging it over another page swaps the
+ * two, and the pages between slide to their new places. Each thumbnail has its own menu in the corner
+ * for actions on that page, and the "select" switch at the top turns the bottom bar on for working on
+ * several pages at once. [expanded] makes the panel fill the screen.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -113,22 +129,70 @@ fun PagePanel(
     onClose: () -> Unit,
     onJump: (Int) -> Unit,
     onSelectionChange: (Set<Int>) -> Unit,
-    onDelete: () -> Unit,
-    onCut: () -> Unit,
-    onCopy: () -> Unit,
-    onPaste: () -> Unit,
-    onInsertPdf: () -> Unit,
-    onInsertStudyPage: () -> Unit,
+    onReorder: (List<Int>, Int) -> Unit,
+    onDeletePages: (Set<Int>) -> Unit,
+    onCutPages: (Set<Int>) -> Unit,
+    onCopyPages: (Set<Int>) -> Unit,
+    onPasteAfter: (Int) -> Unit,
+    onInsertPdfAfter: (Int) -> Unit,
+    onInsertStudyPageAfter: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val selecting = selected.isNotEmpty()
+    var selecting by rememberSaveable(cacheKey) { mutableStateOf(false) }
+    var order by remember(cacheKey, pageCount) { mutableStateOf((0 until pageCount).toList()) }
+    var draggingSlot by remember { mutableStateOf(-1) }
+    var draggingPage by remember { mutableIntStateOf(-1) }
+    var dragOffset by remember { mutableStateOf(Offset.Zero) }
+    var pointer by remember { mutableStateOf(Offset.Zero) }
+    var gridHeight by remember { mutableIntStateOf(0) }
+
     val widthFraction by animateFloatAsState(
         targetValue = if (expanded) 1f else 0.46f,
         label = "pagePanelWidth"
     )
     val gridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+
     LaunchedEffect(Unit) {
         if (currentPage in 0 until pageCount) gridState.scrollToItem(currentPage)
+    }
+
+    // Swaps the dragged page with whatever page sits under the finger.
+    fun swapUnderPointer() {
+        if (draggingSlot < 0) return
+        val items = gridState.layoutInfo.visibleItemsInfo
+        val target = items.firstOrNull { item ->
+            pointer.x >= item.offset.x && pointer.x < item.offset.x + item.size.width &&
+                pointer.y >= item.offset.y && pointer.y < item.offset.y + item.size.height
+        }?.index ?: return
+        if (target == draggingSlot) return
+        val from = items.firstOrNull { it.index == draggingSlot } ?: return
+        val to = items.firstOrNull { it.index == target } ?: return
+        val shift = Offset((to.offset.x - from.offset.x).toFloat(), (to.offset.y - from.offset.y).toFloat())
+        val list = order.toMutableList()
+        list.add(target, list.removeAt(draggingSlot))
+        order = list
+        draggingSlot = target
+        dragOffset -= shift
+    }
+
+    fun scrollIfNearEdge() {
+        val edge = 72f
+        val step = 18f
+        when {
+            pointer.y < edge && gridState.canScrollBackward -> gridState.dispatchRawDelta(-step)
+            gridHeight > 0 && pointer.y > gridHeight - edge && gridState.canScrollForward ->
+                gridState.dispatchRawDelta(step)
+        }
+    }
+
+    fun finishDrag() {
+        val moved = draggingPage
+        val finalOrder = order
+        draggingSlot = -1
+        draggingPage = -1
+        dragOffset = Offset.Zero
+        if (moved >= 0 && finalOrder.indices.any { finalOrder[it] != it }) onReorder(finalOrder, moved)
     }
 
     GlassSurface(
@@ -143,8 +207,9 @@ fun PagePanel(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -165,14 +230,27 @@ fun PagePanel(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (selecting) {
-                    IconButton(onClick = { onSelectionChange(emptySet()) }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Clear,
-                            contentDescription = stringResource(R.string.pages_clear_selection),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                FilledTonalButton(
+                    onClick = {
+                        selecting = !selecting
+                        if (!selecting) onSelectionChange(emptySet())
+                    },
+                    shape = RoundedCornerShape(50),
+                    colors = if (selecting) {
+                        ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
                         )
-                    }
+                    } else {
+                        ButtonDefaults.filledTonalButtonColors()
+                    },
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.pages_select),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1
+                    )
                 }
                 IconButton(onClick = { onExpandedChange(!expanded) }) {
                     Icon(
@@ -195,31 +273,76 @@ fun PagePanel(
             LazyVerticalGrid(
                 columns = GridCells.Fixed(if (expanded) 4 else 2),
                 state = gridState,
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .onSizeChanged { gridHeight = it.height },
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                items(count = pageCount, key = { it }) { index ->
+                items(count = order.size, key = { order[it] }) { slot ->
+                    val page = order[slot]
+                    val dragging = slot == draggingSlot
                     PageCell(
                         source = source,
-                        index = index,
+                        page = page,
+                        position = slot,
                         cacheKey = cacheKey,
-                        isCurrent = index == currentPage,
-                        isSelected = index in selected,
-                        selecting = selecting,
+                        isCurrent = page == currentPage,
+                        isSelected = page in selected,
+                        canPaste = clipboardCount > 0,
+                        modifier = Modifier
+                            .then(
+                                if (dragging) Modifier.zIndex(1f)
+                                else Modifier.animateItemPlacement(tween(220))
+                            )
+                            .graphicsLayer {
+                                if (dragging) {
+                                    translationX = dragOffset.x
+                                    translationY = dragOffset.y
+                                    scaleX = 1.04f
+                                    scaleY = 1.04f
+                                }
+                            }
+                            .pointerInput(page) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = { local ->
+                                        val slotNow = order.indexOf(page)
+                                        if (slotNow < 0) return@detectDragGesturesAfterLongPress
+                                        val item = gridState.layoutInfo.visibleItemsInfo
+                                            .firstOrNull { it.index == slotNow }
+                                        pointer = Offset(
+                                            (item?.offset?.x ?: 0) + local.x,
+                                            (item?.offset?.y ?: 0) + local.y
+                                        )
+                                        draggingSlot = slotNow
+                                        draggingPage = page
+                                        dragOffset = Offset.Zero
+                                    },
+                                    onDrag = { change, amount ->
+                                        change.consume()
+                                        pointer += amount
+                                        dragOffset += amount
+                                        swapUnderPointer()
+                                        scrollIfNearEdge()
+                                    },
+                                    onDragEnd = { finishDrag() },
+                                    onDragCancel = { finishDrag() }
+                                )
+                            },
                         onClick = {
                             if (selecting) {
-                                onSelectionChange(
-                                    if (index in selected) selected - index else selected + index
-                                )
+                                onSelectionChange(if (page in selected) selected - page else selected + page)
                             } else {
-                                onJump(index)
+                                onJump(page)
                             }
                         },
-                        onLongClick = {
-                            onSelectionChange(if (index in selected) selected - index else selected + index)
-                        }
+                        onDelete = { onDeletePages(setOf(page)) },
+                        onCut = { onCutPages(setOf(page)) },
+                        onCopy = { onCopyPages(setOf(page)) },
+                        onPaste = { onPasteAfter(page) },
+                        onAddPdf = { onInsertPdfAfter(page) },
+                        onAddStudy = { onInsertStudyPageAfter(page) }
                     )
                 }
             }
@@ -239,77 +362,73 @@ fun PagePanel(
                 )
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                PanelAction(
-                    label = stringResource(R.string.delete),
-                    enabled = selecting,
-                    destructive = true,
-                    onClick = onDelete
-                )
-                PanelAction(
-                    label = stringResource(R.string.page_cut),
-                    enabled = selecting,
-                    onClick = onCut
-                )
-                PanelAction(
-                    label = stringResource(R.string.page_copy),
-                    enabled = selecting,
-                    onClick = onCopy
-                )
-                PanelAction(
-                    label = stringResource(R.string.page_paste),
-                    enabled = clipboardCount > 0,
-                    onClick = onPaste
-                )
-                PanelAction(
-                    label = stringResource(R.string.page_insert_pdf),
-                    enabled = pageCount > 0,
-                    onClick = onInsertPdf
-                )
-                PanelAction(
-                    label = stringResource(R.string.page_add_study),
-                    enabled = pageCount > 0,
-                    onClick = onInsertStudyPage
-                )
+            if (selecting) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PanelAction(
+                        label = stringResource(R.string.delete),
+                        enabled = selected.isNotEmpty(),
+                        destructive = true,
+                        onClick = { onDeletePages(selected) }
+                    )
+                    PanelAction(
+                        label = stringResource(R.string.page_cut),
+                        enabled = selected.isNotEmpty(),
+                        onClick = { onCutPages(selected) }
+                    )
+                    PanelAction(
+                        label = stringResource(R.string.page_copy),
+                        enabled = selected.isNotEmpty(),
+                        onClick = { onCopyPages(selected) }
+                    )
+                }
+            } else {
+                Spacer(Modifier.height(10.dp))
             }
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PageCell(
     source: PdfPageSource?,
-    index: Int,
+    page: Int,
+    position: Int,
     cacheKey: String,
     isCurrent: Boolean,
     isSelected: Boolean,
-    selecting: Boolean,
+    canPaste: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onDelete: () -> Unit,
+    onCut: () -> Unit,
+    onCopy: () -> Unit,
+    onPaste: () -> Unit,
+    onAddPdf: () -> Unit,
+    onAddStudy: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val size = source?.pageSize(index)
+    val size = source?.pageSize(page)
     val ratio = if (size != null && size.width > 1f && size.height > 1f) size.width / size.height else 0.707f
     val borderColor = when {
         isSelected -> MaterialTheme.colorScheme.primary
         isCurrent -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
         else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
     }
-    var bitmap by remember(cacheKey, index) {
-        mutableStateOf(PageThumbs.peek(cacheKey, index, THUMB_WIDTH_PX))
+    var bitmap by remember(cacheKey, page) {
+        mutableStateOf(PageThumbs.peek(cacheKey, page, THUMB_WIDTH_PX))
     }
-    LaunchedEffect(cacheKey, index) {
-        if (bitmap == null && source != null) bitmap = PageThumbs.load(source, cacheKey, index, THUMB_WIDTH_PX)
+    LaunchedEffect(cacheKey, page) {
+        if (bitmap == null && source != null) bitmap = PageThumbs.load(source, cacheKey, page, THUMB_WIDTH_PX)
     }
+    var menuOpen by remember { mutableStateOf(false) }
 
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -321,7 +440,7 @@ private fun PageCell(
                     color = borderColor,
                     shape = RoundedCornerShape(10.dp)
                 )
-                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .clickable(onClick = onClick)
         ) {
             val image = bitmap
             if (image != null) {
@@ -358,10 +477,42 @@ private fun PageCell(
                     )
                 }
             }
+            // Pinned to the physical bottom-left corner in both layout directions.
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .clickable { menuOpen = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = stringResource(R.string.page_menu),
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    PageMenuItem(R.string.page_menu_delete, true) { menuOpen = false; onDelete() }
+                    PageMenuItem(R.string.page_menu_cut, true) { menuOpen = false; onCut() }
+                    PageMenuItem(R.string.page_menu_copy, true) { menuOpen = false; onCopy() }
+                    PageMenuItem(R.string.page_menu_paste, canPaste) { menuOpen = false; onPaste() }
+                    PageMenuItem(R.string.page_menu_add_pdf, true) { menuOpen = false; onAddPdf() }
+                    PageMenuItem(R.string.page_menu_add_study, true) { menuOpen = false; onAddStudy() }
+                }
+            }
+            }
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "${index + 1}",
+            text = "${position + 1}",
             style = MaterialTheme.typography.labelMedium,
             fontWeight = if (isCurrent || isSelected) FontWeight.SemiBold else FontWeight.Normal,
             color = when {
@@ -373,6 +524,15 @@ private fun PageCell(
             maxLines = 1
         )
     }
+}
+
+@Composable
+private fun PageMenuItem(label: Int, enabled: Boolean, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(stringResource(label), style = MaterialTheme.typography.bodyMedium) },
+        onClick = onClick,
+        enabled = enabled
+    )
 }
 
 @Composable
@@ -418,6 +578,26 @@ fun StudyPageDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        }
+    )
+}
+
+/** Asks whether the pages go before or after the first page, which is the only page with two sides. */
+@Composable
+fun InsertPositionDialog(
+    title: Int,
+    onDismiss: () -> Unit,
+    onPick: (Boolean) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(title)) },
+        text = { Text(stringResource(R.string.insert_position_message)) },
+        confirmButton = {
+            TextButton(onClick = { onPick(true) }) { Text(stringResource(R.string.insert_before)) }
+        },
+        dismissButton = {
+            TextButton(onClick = { onPick(false) }) { Text(stringResource(R.string.insert_after)) }
         }
     )
 }
