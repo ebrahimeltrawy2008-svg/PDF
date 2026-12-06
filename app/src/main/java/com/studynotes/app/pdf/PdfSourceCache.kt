@@ -45,6 +45,10 @@ object PdfSourceCache {
         val version = (layoutJson ?: "").hashCode()
         synchronized(map) { map[id] }?.let { existing ->
             if (existing.layoutVersion == version && !existing.isClosed) return existing
+            // Same file with a new page order: the pages are re-read in place, nothing is reopened.
+            if (!existing.isClosed && existing.uriString == uri && existing.applyLayout(layoutJson)) {
+                return existing
+            }
             remove(id)
         }
         val s = PdfPageSource(context.applicationContext, Uri.parse(uri), layoutJson)

@@ -531,6 +531,7 @@ fun PdfViewerScreen(
             DrawingCanvas(
                 source = source,
                 initialPage = initialPage,
+                layoutToken = (pageLayout ?: "").hashCode(),
                 pages = pages,
                 toolState = toolState,
                 allowZoomOut = allowZoomOut,

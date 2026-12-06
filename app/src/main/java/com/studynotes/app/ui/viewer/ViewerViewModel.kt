@@ -20,6 +20,7 @@ import com.studynotes.app.data.model.TextData
 import com.studynotes.app.data.model.ToolMode
 import com.studynotes.app.data.model.ToolState
 import com.studynotes.app.pdf.PageLayouts
+import com.studynotes.app.pdf.PageClipboard
 import com.studynotes.app.pdf.PageRef
 import com.studynotes.app.pdf.PdfExporter
 import com.studynotes.app.pdf.PdfPageSource
@@ -280,14 +281,11 @@ class ViewerViewModel(
     /** Page to show after the page arrangement changed, so the reader lands where the change happened. */
     val pendingPage: StateFlow<Int?> = _pendingPage.asStateFlow()
 
-    private val _clipboardCount = MutableStateFlow(0)
-    val clipboardCount: StateFlow<Int> = _clipboardCount.asStateFlow()
+    /** Pages copied in any document: the clipboard is shared by the whole app. */
+    val clipboardCount: StateFlow<Int> = PageClipboard.count
 
     private val _canUndoPages = MutableStateFlow(false)
     val canUndoPages: StateFlow<Boolean> = _canUndoPages.asStateFlow()
-
-    private val clipboardPages = ArrayList<PageRef>()
-    private val clipboardAnnotations = HashMap<Int, PageAnnotations>()
 
     private var undoLayout: String? = null
     private var undoPageCount = 0
@@ -329,7 +327,7 @@ class ViewerViewModel(
         val firstRemoved = removed.minOrNull() ?: return false
         val target = current.indices.count { it < firstRemoved && it !in removed }
             .coerceIn(0, keep.size - 1)
-        return applyStructure(keep.map { current[it] }, moved, target)
+        return applyStructure(keep.map { current[it] }, moved, target, annotations)
     }
 
     /** Copies the pages at [pages], with their ink, ready to be pasted somewhere else. */
@@ -338,13 +336,19 @@ class ViewerViewModel(
         val ordered = pages.filter { it in current.indices }.sorted()
         if (ordered.isEmpty()) return false
         val annotations = snapshotAllAnnotations()
-        clipboardPages.clear()
-        clipboardAnnotations.clear()
+        val documentUri = repository.getDocument(documentId)?.uriString
+        val copied = ArrayList<PageRef>(ordered.size)
+        val copiedAnnotations = HashMap<Int, PageAnnotations>()
         ordered.forEachIndexed { position, index ->
-            clipboardPages.add(current[index])
-            annotations[index]?.let { clipboardAnnotations[position] = it }
+            val ref = current[index]
+            // A page taken from this document's own file names that file, so it still shows the right
+            // page once it is pasted into a different document.
+            copied.add(
+                if (!ref.isTemplate && ref.isOwnFile && documentUri != null) ref.copy(source = documentUri) else ref
+            )
+            annotations[index]?.let { copiedAnnotations[position] = it }
         }
-        _clipboardCount.value = clipboardPages.size
+        PageClipboard.put(copied, copiedAnnotations)
         return true
     }
 
@@ -356,9 +360,14 @@ class ViewerViewModel(
     /** Puts the copied pages at [index] in the page order. */
     suspend fun pasteAt(index: Int): Boolean {
         val current = currentLayout()
+        val (clipboardPages, clipboardAnnotations) = PageClipboard.snapshot()
         if (current.isEmpty() || clipboardPages.isEmpty()) return false
         val at = index.coerceIn(0, current.size)
-        val added = clipboardPages.toList()
+        // Pages taken from this document itself go back to naming no file, so the stored layout stays lean.
+        val ownUri = repository.getDocument(documentId)?.uriString
+        val added = clipboardPages.map {
+            if (!it.isTemplate && ownUri != null && it.source == ownUri) it.copy(source = null) else it
+        }
         val pages = ArrayList<PageRef>(current.size + added.size)
         pages.addAll(current.subList(0, at))
         pages.addAll(added)
@@ -368,7 +377,7 @@ class ViewerViewModel(
         for (index in 0 until at) annotations[index]?.let { moved[index] = it }
         clipboardAnnotations.forEach { (position, page) -> moved[at + position] = page }
         for (index in at until current.size) annotations[index]?.let { moved[index + added.size] = it }
-        return applyStructure(pages, moved, at)
+        return applyStructure(pages, moved, at, annotations)
     }
 
     /** Inserts every page of another PDF at [index] in the page order. */
@@ -385,7 +394,7 @@ class ViewerViewModel(
         val moved = HashMap<Int, PageAnnotations>()
         for (index in 0 until at) annotations[index]?.let { moved[index] = it }
         for (index in at until current.size) annotations[index]?.let { moved[index + added.size] = it }
-        return applyStructure(pages, moved, at)
+        return applyStructure(pages, moved, at, annotations)
     }
 
     /** Inserts a study page (blank, ruled, squared) at [index] in the page order. */
@@ -401,7 +410,7 @@ class ViewerViewModel(
         val moved = HashMap<Int, PageAnnotations>()
         for (index in 0 until at) annotations[index]?.let { moved[index] = it }
         for (index in at until current.size) annotations[index]?.let { moved[index + 1] = it }
-        return applyStructure(pages, moved, at)
+        return applyStructure(pages, moved, at, annotations)
     }
 
     /**
@@ -420,7 +429,7 @@ class ViewerViewModel(
             annotations[oldPosition]?.let { moved[newPosition] = it }
         }
         val landing = order.indexOf(focus).let { if (it >= 0) it else 0 }
-        return applyStructure(pages, moved, landing)
+        return applyStructure(pages, moved, landing, annotations)
     }
 
     /** Puts the document back the way it was before the last page change. */
@@ -442,13 +451,16 @@ class ViewerViewModel(
     private suspend fun applyStructure(
         pages: List<PageRef>,
         annotations: Map<Int, PageAnnotations>,
-        target: Int
+        target: Int,
+        previous: Map<Int, PageAnnotations>? = null
     ): Boolean {
         val doc = repository.getDocument(documentId) ?: return false
         undoLayout = doc.pageLayout
         undoPageCount = doc.pageCount
         undoLastPage = doc.lastOpenedPage
-        undoAnnotations = snapshotAllAnnotations()
+        // The caller already read the pages before the change; reading them a second time means loading
+        // every page's drawing again, which on a large document is the slowest part of a page move.
+        undoAnnotations = previous ?: snapshotAllAnnotations()
         _canUndoPages.value = true
         val landing = target.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
         // Nothing may be saved against the old page numbers once the arrangement changes.

@@ -63,9 +63,30 @@ class PdfPageSource(
     private var generation = 0
 
     /** Identifies the layout this source was opened with, so a changed layout is never served stale. */
-    val layoutVersion: Int = (layoutJson ?: "").hashCode()
+    @Volatile
+    var layoutVersion: Int = (layoutJson ?: "").hashCode()
+        private set
+
+    /** The layout the pages are read in; a reorder, a delete or an insert replaces it in place. */
+    @Volatile
+    private var currentLayoutJson: String? = layoutJson
+
+    /** Size assumed for a page that has not been measured yet. */
+    @Volatile
+    private var fallbackSize: SizeF = SizeF(595f, 842f)
+
+    /** Page sizes already read from the file, by page identity, so a reorder keeps them. */
+    private val measuredSizes = HashMap<String, SizeF>()
+
+    /** Goes up when a page turns out to be a different size than assumed, so the view can re-lay out. */
+    @Volatile
+    var sizeToken: Int = 0
+        private set
 
     val pageCount: Int get() = sizes.size
+
+    /** The file this source reads, so the cache can tell a new arrangement from a different file. */
+    val uriString: String get() = uri.toString()
 
     /** True while the files are released. The reader can still use this source: it reopens on demand. */
     val isClosed: Boolean get() = synchronized(stateLock) { closed }
@@ -99,33 +120,19 @@ class PdfPageSource(
                 releaseLocked()
                 return false
             }
-            val list = PageLayouts.parse(layoutJson, own.renderer.pageCount)
+            val list = PageLayouts.parse(currentLayoutJson, own.renderer.pageCount)
             if (list.isEmpty()) {
                 releaseLocked()
                 return false
             }
-            val measured = ArrayList<SizeF>(list.size)
-            for (ref in list) {
-                measured.add(
-                    if (ref.isTemplate) {
-                        SizeF(
-                            if (ref.widthPt > 1f) ref.widthPt else 595f,
-                            if (ref.heightPt > 1f) ref.heightPt else 842f
-                        )
-                    } else {
-                        val renderer = openFile(ref.source)?.renderer
-                        if (renderer != null && ref.index in 0 until renderer.pageCount) {
-                            renderer.openPage(ref.index).use { page ->
-                                SizeF(page.width.toFloat(), page.height.toFloat())
-                            }
-                        } else {
-                            SizeF(595f, 842f)
-                        }
-                    }
-                )
-            }
             refs = list
-            sizes = measured
+            // Every page is measured once when the file opens, as before. The sizes are kept by page
+            // identity, so a reorder, a delete or an insert reuses them instead of reading the file again.
+            for (ref in list) measureLocked(ref, silent = true)
+            list.firstOrNull { !it.isTemplate }?.let { first ->
+                measuredSizes[sizeKey(first)]?.let { fallbackSize = it }
+            }
+            rebuildSizesLocked()
             if (isClosed) {
                 releaseLocked()
                 false
@@ -198,6 +205,7 @@ class PdfPageSource(
                 if (ref.isTemplate) {
                     return@withLock renderTemplateRegion(ref, pageScreenWidth, left, top, width, height)
                 }
+                measureLocked(ref)
                 val pdf = files[ref.source ?: ""]?.renderer ?: return@withLock null
                 if (ref.index !in 0 until pdf.pageCount) return@withLock null
                 try {
@@ -236,7 +244,75 @@ class PdfPageSource(
         }
     }
 
+    /**
+     * Re-reads the page order without closing the file: what a reorder, a delete, a paste or an insert
+     * needs. Nothing is reopened, so the change lands immediately instead of after the file is read again.
+     */
+    suspend fun applyLayout(newLayoutJson: String?): Boolean = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val own = files[""]?.renderer ?: return@withLock false
+            val list = try {
+                PageLayouts.parse(newLayoutJson, own.pageCount)
+            } catch (e: Exception) {
+                return@withLock false
+            }
+            if (list.isEmpty()) return@withLock false
+            currentLayoutJson = newLayoutJson
+            layoutVersion = (newLayoutJson ?: "").hashCode()
+            refs = list
+            rebuildSizesLocked()
+            true
+        }
+    }
+
     // ---------- Internals ----------
+
+    private fun sizeKey(ref: PageRef): String = if (ref.isTemplate) {
+        "t:${ref.template}:${ref.widthPt}:${ref.heightPt}"
+    } else {
+        "p:${ref.source ?: ""}:${ref.index}"
+    }
+
+    private fun templateSize(ref: PageRef) = SizeF(
+        if (ref.widthPt > 1f) ref.widthPt else 595f,
+        if (ref.heightPt > 1f) ref.heightPt else 842f
+    )
+
+    private fun rebuildSizesLocked() {
+        sizes = refs.map { ref ->
+            measuredSizes[sizeKey(ref)] ?: if (ref.isTemplate) templateSize(ref) else fallbackSize
+        }
+    }
+
+    /** Reads one page's real size. Cheap once, ruinous six hundred times in a row, so it is lazy. */
+    private fun measureLocked(ref: PageRef, silent: Boolean = false) {
+        if (ref.isTemplate) return
+        val key = sizeKey(ref)
+        if (measuredSizes.containsKey(key)) return
+        val renderer = files[ref.source ?: ""]?.renderer ?: return
+        if (ref.index !in 0 until renderer.pageCount) return
+        val size = try {
+            renderer.openPage(ref.index).use { page -> SizeF(page.width.toFloat(), page.height.toFloat()) }
+        } catch (e: Exception) {
+            return
+        }
+        measuredSizes[key] = size
+        var changed = false
+        val updated = sizes.toMutableList()
+        for (i in refs.indices) {
+            if (sizeKey(refs[i]) != key) continue
+            if (i >= updated.size) continue
+            val old = updated[i]
+            updated[i] = size
+            if (kotlin.math.abs(old.width - size.width) > size.width * 0.015f ||
+                kotlin.math.abs(old.height - size.height) > size.height * 0.015f
+            ) {
+                changed = true
+            }
+        }
+        sizes = updated
+        if (changed && !silent) sizeToken++
+    }
 
     private fun openFile(source: String?): OpenFile? {
         val key = source ?: ""
@@ -259,6 +335,7 @@ class PdfPageSource(
     private fun renderLocked(ref: PageRef, widthPx: Int, mode: Int): Bitmap? {
         if (widthPx <= 0) return null
         if (ref.isTemplate) return renderTemplate(ref, widthPx)
+        measureLocked(ref)
         val pdf = files[ref.source ?: ""]?.renderer ?: return null
         if (ref.index !in 0 until pdf.pageCount) return null
         return renderPage(pdf, ref.index, widthPx, mode)

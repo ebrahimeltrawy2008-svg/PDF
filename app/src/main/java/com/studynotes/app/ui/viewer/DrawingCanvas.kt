@@ -19,6 +19,7 @@ import com.studynotes.app.pdf.PdfPageSource
 fun DrawingCanvas(
     source: PdfPageSource?,
     initialPage: Int,
+    layoutToken: Int,
     pages: Map<Int, PageEditState>,
     toolState: ToolState,
     allowZoomOut: Boolean = false,
@@ -107,7 +108,7 @@ fun DrawingCanvas(
             view.setPages(pages)
             view.setSelectRequest(selectPage, selectId, selectNonce)
             view.setContentInsets(insetLeft, insetTop, insetRight, insetBottom)
-            view.setSource(source, initialPage)
+            view.setSource(source, initialPage, layoutToken)
             view.setJumpRequest(jumpPage, jumpNonce)
         }
     )

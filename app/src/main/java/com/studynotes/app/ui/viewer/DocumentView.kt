@@ -197,6 +197,10 @@ class DocumentView @JvmOverloads constructor(
      */
     private val lastBase = HashMap<Int, Bitmap>()
     private val baseAttemptAt = HashMap<Int, Long>()
+
+    /** Which page arrangement is on screen, and which page sizes the layout was built from. */
+    private var lastLayoutToken = Int.MIN_VALUE
+    private var lastSizeToken = -1
     private val detailJobs = HashMap<Int, Job>()
     private val details = HashMap<Int, DetailTile>()
 
@@ -403,8 +407,28 @@ class DocumentView @JvmOverloads constructor(
         resolvePendingSelection()
     }
 
-    fun setSource(newSource: PdfPageSource?, initialPage: Int) {
-        if (newSource === source) return
+    fun setSource(newSource: PdfPageSource?, initialPage: Int, layoutToken: Int) {
+        val sameSource = newSource === source
+        if (sameSource && layoutToken == lastLayoutToken) return
+        if (sameSource) {
+            // Same file, new page arrangement: the file stays open and only the order changes, so the
+            // new order shows at once instead of after the document is read again.
+            lastLayoutToken = layoutToken
+            lastSizeToken = newSource?.sizeToken ?: -1
+            cancelJobs()
+            details.clear()
+            requestedData.clear()
+            lastBase.clear()
+            baseAttemptAt.clear()
+            pageCount = newSource?.pageCount ?: 0
+            pendingInitialPage = initialPage
+            lastReportedPage = -1
+            relayout()
+            invalidate()
+            return
+        }
+        lastLayoutToken = layoutToken
+        lastSizeToken = newSource?.sizeToken ?: -1
         cancelJobs()
         details.clear()
         requestedData.clear()
@@ -581,6 +605,14 @@ class DocumentView @JvmOverloads constructor(
         canvas.drawColor(backgroundColor)
         val src = source
         if (src == null || pageCount == 0 || pageW <= 0f) return
+        if (src.sizeToken != lastSizeToken) {
+            // A page turned out to be a different size than the one assumed when the file opened.
+            lastSizeToken = src.sizeToken
+            post {
+                relayout()
+                invalidate()
+            }
+        }
         val now = SystemClock.uptimeMillis()
         frameDt = (now - lastFrameTime).coerceIn(0L, 64L)
         lastFrameTime = now
