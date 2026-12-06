@@ -56,6 +56,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -78,11 +79,14 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.studynotes.app.pdf.PageComposer
+import com.studynotes.app.data.model.PageAnnotations
 import com.studynotes.app.R
 import com.studynotes.app.pdf.PdfPageSource
 import com.studynotes.app.pdf.StudyPageTemplates
 import com.studynotes.app.ui.components.GlassSurface
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withContext
 
 private const val THUMB_WIDTH_PX = 260
@@ -91,9 +95,10 @@ private const val THUMB_WIDTH_PX = 260
  * Small page images for the panel, kept apart from the page cache so browsing thumbnails never
  * pushes the pages being read out of memory.
  *
- * A thumbnail is rendered once: it is kept in a small memory cache for the session and written to the
- * app's cache directory, so the panel opens instantly on the next visit instead of rendering every
- * page again. The directory is capped and pruned, and any file problem just falls back to rendering.
+ * A thumbnail is drawn once and then kept: in a small memory cache for the session and in the app's
+ * cache directory, so opening the panel shows the pages at once and nothing is rendered for a page
+ * that has not changed. The directory is capped and pruned, and any file problem just falls back to
+ * drawing the page again.
  */
 private object PageThumbs {
     private const val DISK_BUDGET_BYTES = 24L * 1024 * 1024
@@ -114,7 +119,7 @@ private object PageThumbs {
     private fun ensureDir(context: android.content.Context): java.io.File? {
         dir?.let { return it }
         val made = runCatching {
-            java.io.File(context.cacheDir, "page-thumbs").apply { if (!exists()) mkdirs() }
+            java.io.File(context.cacheDir, "page-thumbs-v2").apply { if (!exists()) mkdirs() }
         }.getOrNull()
         if (made != null && made.isDirectory) dir = made
         return dir
@@ -122,22 +127,30 @@ private object PageThumbs {
 
     fun peek(cacheKey: String, index: Int, widthPx: Int): Bitmap? = cache.get(key(cacheKey, index, widthPx))
 
-    suspend fun load(
+    /** The stored picture of a page, from memory or from the cache folder. Never renders anything. */
+    suspend fun cached(
         context: android.content.Context,
-        source: PdfPageSource,
         cacheKey: String,
         index: Int,
         widthPx: Int
     ): Bitmap? {
-        val k = key(cacheKey, index, widthPx)
-        cache.get(k)?.let { return it }
+        peek(cacheKey, index, widthPx)?.let { return it }
         return withContext(Dispatchers.IO) {
-            cache.get(k) ?: readDisk(context, fileName(cacheKey, index, widthPx))?.also { cache.put(k, it) }
-                ?: source.renderThumb(index, widthPx)?.also { bitmap ->
-                    cache.put(k, bitmap)
-                    writeDisk(context, fileName(cacheKey, index, widthPx), bitmap)
-                }
+            peek(cacheKey, index, widthPx) ?: readDisk(context, fileName(cacheKey, index, widthPx))?.also {
+                cache.put(key(cacheKey, index, widthPx), it)
+            }
         }
+    }
+
+    suspend fun store(
+        context: android.content.Context,
+        cacheKey: String,
+        index: Int,
+        widthPx: Int,
+        bitmap: Bitmap
+    ) {
+        cache.put(key(cacheKey, index, widthPx), bitmap)
+        withContext(Dispatchers.IO) { writeDisk(context, fileName(cacheKey, index, widthPx), bitmap) }
     }
 
     private fun readDisk(context: android.content.Context, name: String): Bitmap? = runCatching {
@@ -151,10 +164,8 @@ private object PageThumbs {
         runCatching {
             val folder = ensureDir(context) ?: return
             val file = java.io.File(folder, name)
-            if (!file.isFile) {
-                file.outputStream().use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)
-                }
+            file.outputStream().use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)
             }
             prune(folder)
         }
@@ -196,6 +207,9 @@ fun PagePanel(
     expanded: Boolean,
     clipboardCount: Int,
     cacheKey: String,
+    thumbDirty: Set<Int>,
+    onPageAnnotations: suspend (Int) -> PageAnnotations?,
+    onThumbDrawn: (Int) -> Unit,
     onExpandedChange: (Boolean) -> Unit,
     onClose: () -> Unit,
     onJump: (Int) -> Unit,
@@ -226,6 +240,56 @@ fun PagePanel(
 
     LaunchedEffect(Unit) {
         if (currentPage in 0 until pageCount) gridState.scrollToItem(currentPage)
+    }
+
+    // ---------- Thumbnails ----------
+    //
+    // Opening the panel renders nothing and reads no drawing: every cell shows the picture already
+    // cached for its page, and the panel is on screen before any work starts. Each cell then asks for
+    // its page, and a single worker draws the pages it was asked for one at a time, closest to the
+    // page being read first. Only pages the grid has put on screen are ever asked for, so pages far
+    // away wait until he scrolls to them, and a page that was not edited is never drawn again.
+
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val thumbs = remember(cacheKey) { androidx.compose.runtime.mutableStateMapOf<Int, Bitmap>() }
+    val pending = remember(cacheKey) { mutableSetOf<Int>() }
+    val signal = remember(cacheKey) { Channel<Unit>(Channel.CONFLATED) }
+    val dirtyNow by rememberUpdatedState(thumbDirty)
+    val currentNow by rememberUpdatedState(currentPage)
+
+    fun requestThumb(page: Int) {
+        if (page !in 0 until pageCount) return
+        val added = synchronized(pending) { pending.add(page) }
+        if (added) signal.trySend(Unit)
+    }
+
+    LaunchedEffect(cacheKey, source) {
+        val pageSource = source ?: return@LaunchedEffect
+        requestThumb(currentNow)
+        // A page asked for before the panel was closed again is still waiting; pick the queue up now.
+        signal.trySend(Unit)
+        for (unused in signal) {
+            while (true) {
+                val page = synchronized(pending) {
+                    val next = pending.minByOrNull { kotlin.math.abs(it - currentNow) } ?: return@synchronized null
+                    pending.remove(next)
+                    next
+                } ?: break
+                if (thumbs[page] == null) {
+                    // The picture already stored for this page, so something shows straight away.
+                    PageThumbs.cached(context, cacheKey, page, THUMB_WIDTH_PX)?.let { thumbs[page] = it }
+                }
+                val edited = page in dirtyNow
+                if (!edited && thumbs[page] != null) continue
+                val drawing = runCatching { onPageAnnotations(page) }.getOrNull()
+                val drawn = runCatching {
+                    PageComposer.render(context, pageSource, page, THUMB_WIDTH_PX, drawing)
+                }.getOrNull() ?: continue
+                PageThumbs.store(context, cacheKey, page, THUMB_WIDTH_PX, drawn)
+                thumbs[page] = drawn
+                if (edited) onThumbDrawn(page)
+            }
+        }
     }
 
     // Swaps the dragged page with whatever page sits under the finger.
@@ -362,6 +426,8 @@ fun PagePanel(
                         isCurrent = page == currentPage,
                         isSelected = page in selected,
                         canPaste = clipboardCount > 0,
+                        bitmap = thumbs[page],
+                        onRequest = { requestThumb(page) },
                         modifier = Modifier
                             .then(
                                 if (dragging) Modifier.zIndex(1f)
@@ -475,6 +541,8 @@ private fun PageCell(
     isCurrent: Boolean,
     isSelected: Boolean,
     canPaste: Boolean,
+    bitmap: Bitmap?,
+    onRequest: () -> Unit,
     onClick: () -> Unit,
     onDelete: () -> Unit,
     onCut: () -> Unit,
@@ -491,14 +559,8 @@ private fun PageCell(
         isCurrent -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
         else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
     }
-    var bitmap by remember(cacheKey, page) {
-        mutableStateOf(PageThumbs.peek(cacheKey, page, THUMB_WIDTH_PX))
-    }
-    val context = androidx.compose.ui.platform.LocalContext.current
-    LaunchedEffect(cacheKey, page) {
-        if (bitmap == null && source != null) {
-            bitmap = PageThumbs.load(context, source, cacheKey, page, THUMB_WIDTH_PX)
-        }
+    LaunchedEffect(cacheKey, page, source) {
+        if (source != null) onRequest()
     }
     var menuOpen by remember { mutableStateOf(false) }
 

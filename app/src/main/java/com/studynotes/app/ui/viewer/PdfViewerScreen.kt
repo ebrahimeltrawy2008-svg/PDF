@@ -164,6 +164,7 @@ fun PdfViewerScreen(
     val toolState by viewModel.toolState.collectAsStateWithLifecycle()
     val revealed by viewModel.revealedTapeIds.collectAsStateWithLifecycle()
     val clipboardCount by viewModel.clipboardCount.collectAsStateWithLifecycle()
+    val thumbDirty by viewModel.thumbDirty.collectAsStateWithLifecycle()
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
     val edge by settings.toolbarEdge.collectAsStateWithLifecycle(initialValue = ToolbarEdge.TOP)
     val allowZoomOut by settings.allowZoomOut.collectAsStateWithLifecycle(initialValue = false)
@@ -910,6 +911,9 @@ fun PdfViewerScreen(
                     expanded = pagesExpanded,
                     clipboardCount = clipboardCount,
                     cacheKey = "$documentId:${pageLayout.hashCode()}:$pageCount",
+                    thumbDirty = thumbDirty,
+                    onPageAnnotations = { page -> viewModel.annotationsFor(page) },
+                    onThumbDrawn = { page -> viewModel.clearThumbDirty(page) },
                     onExpandedChange = { pagesExpanded = it },
                     onClose = { closePages() },
                     onJump = { page ->

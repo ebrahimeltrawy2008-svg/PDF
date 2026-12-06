@@ -43,7 +43,8 @@ import kotlinx.coroutines.withContext
 class ViewerViewModel(
     private val repository: AppRepository,
     val documentId: Long,
-    toolStateFlow: MutableStateFlow<ToolState>
+    toolStateFlow: MutableStateFlow<ToolState>,
+    private val appContext: Context
 ) : ViewModel() {
 
     val document: StateFlow<DocumentEntity?> = repository.observeDocument(documentId)
@@ -57,6 +58,16 @@ class ViewerViewModel(
 
     private val _revealedTapeIds = MutableStateFlow<Set<String>>(emptySet())
     val revealedTapeIds: StateFlow<Set<String>> = _revealedTapeIds.asStateFlow()
+
+    /**
+     * Pages whose panel thumbnail no longer matches their drawing: a stroke, tape, text or image
+     * changed, or the pages were rearranged. The panel re-renders these and nothing else, so opening
+     * it costs no rendering for pages he has not touched. Kept in preferences as well, because an
+     * edit made just before the app was closed still has to be drawn into the thumbnail next time.
+     */
+    private val thumbPrefs = appContext.getSharedPreferences("page_thumbs", Context.MODE_PRIVATE)
+    private val _thumbDirty = MutableStateFlow(readThumbDirty())
+    val thumbDirty: StateFlow<Set<Int>> = _thumbDirty.asStateFlow()
 
     private val dirtyPages = mutableSetOf<Int>()
     private val loadingPages = mutableSetOf<Int>()
@@ -89,6 +100,43 @@ class ViewerViewModel(
             }
             loadingPages.remove(pageIndex)
         }
+    }
+
+    /**
+     * The drawing on one page, taken from the reader's memory when it already holds that page and read
+     * from the database otherwise. Used to draw a page's ink into its panel thumbnail.
+     */
+    suspend fun annotationsFor(pageIndex: Int): PageAnnotations {
+        val state = _pages.value[pageIndex]
+        if (state?.loaded == true) {
+            return PageAnnotations(state.strokes, state.tapes, state.texts, state.images)
+        }
+        return repository.getPageAnnotations(documentId, pageIndex)
+    }
+
+    /** The page's thumbnail now matches its drawing; it is not rendered again until it changes. */
+    fun clearThumbDirty(pageIndex: Int) {
+        if (!_thumbDirty.value.contains(pageIndex)) return
+        _thumbDirty.update { it - pageIndex }
+        writeThumbDirty(_thumbDirty.value)
+    }
+
+    private fun thumbKey() = "dirty_$documentId"
+
+    private fun readThumbDirty(): Set<Int> =
+        thumbPrefs.getStringSet(thumbKey(), null)
+            ?.mapNotNull { it.toIntOrNull() }
+            ?.toSet()
+            .orEmpty()
+
+    private fun writeThumbDirty(pages: Set<Int>) {
+        thumbPrefs.edit().putStringSet(thumbKey(), pages.map { it.toString() }.toSet()).apply()
+    }
+
+    private fun markThumbDirty(pageIndex: Int) {
+        if (_thumbDirty.value.contains(pageIndex)) return
+        _thumbDirty.update { it + pageIndex }
+        writeThumbDirty(_thumbDirty.value)
     }
 
     fun onPageChanged(pageIndex: Int) {
@@ -475,6 +523,8 @@ class ViewerViewModel(
             annotations = annotations,
             lastPage = landing
         )
+        // Every page number now holds a different page, so every panel thumbnail has to be drawn again.
+        for (page in 0 until pages.size) markThumbDirty(page)
         return true
     }
 
@@ -510,6 +560,7 @@ class ViewerViewModel(
 
     private fun markDirty(pageIndex: Int) {
         dirtyPages.add(pageIndex)
+        markThumbDirty(pageIndex)
         saveJobs[pageIndex]?.cancel()
         saveJobs[pageIndex] = viewModelScope.launch {
             delay(AUTOSAVE_DELAY_MS)
@@ -569,7 +620,7 @@ class ViewerViewModel(
         fun factory(documentId: Long) = viewModelFactory {
             initializer {
                 val app = this[APPLICATION_KEY] as StudyNotesApp
-                ViewerViewModel(app.repository, documentId, app.toolStateFlow)
+                ViewerViewModel(app.repository, documentId, app.toolStateFlow, app.applicationContext)
             }
         }
     }
