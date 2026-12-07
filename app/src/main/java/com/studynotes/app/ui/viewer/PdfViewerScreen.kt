@@ -207,6 +207,16 @@ fun PdfViewerScreen(
     var textEditor by remember { mutableStateOf<TextEditorState?>(null) }
     var editText by remember { mutableStateOf("") }
     var docView by remember { mutableStateOf<DocumentView?>(null) }
+    // The eyedropper: armed from the colour panel, then the next tap on a page delivers its colour here.
+    var eyedropperApply by remember { mutableStateOf<((Int) -> Unit)?>(null) }
+    val eyedropperState = LocalEyedropper.current
+    DisposableEffect(eyedropperState) {
+        eyedropperState.start = { apply ->
+            eyedropperApply = apply
+            docView?.eyedropperMode = true
+        }
+        onDispose { eyedropperState.start = null }
+    }
     var viewportTick by remember { mutableIntStateOf(0) }
     var temporaryTool by remember { mutableStateOf<ToolMode?>(null) }
     var selectPage by remember { mutableIntStateOf(-1) }
@@ -610,6 +620,10 @@ fun PdfViewerScreen(
                 jumpPage = jumpPage,
                 jumpNonce = jumpNonce,
                 onTwoFingerTap = { viewModel.undo(activePage) },
+                onColorSampled = { argb ->
+                    eyedropperApply?.invoke(argb)
+                    eyedropperApply = null
+                },
                 onTemporaryToolChanged = { tool -> temporaryTool = tool },
                 insetLeft = insetLeft,
                 insetTop = insetTop,

@@ -37,8 +37,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.core.graphics.ColorUtils
 import com.studynotes.app.R
 import java.util.Locale
@@ -191,10 +193,10 @@ internal fun RecentColorsRow(selectedRgb: Int, onPick: (Int) -> Unit) {
 }
 
 /**
- * Full palette opened by a long press on a color dot: the gray row, every hue from dark to light,
- * the last ten picked colors, and, when [opacity] is true, a transparency slider. Every change is
- * applied right away through [onPick]. Highlighters get their own palette of vivid colors only
- * instead of the regular grid.
+ * The colour window opened by a long press on a colour dot: the Swatches and Spectrum tabs, the
+ * current colour as a sample, the eyedropper, and, for tools that have transparency, an opacity
+ * slider. Every change is applied right away through [onPick]. It opens as a small frosted panel
+ * under the toolbar's colour dots so the page text being written on stays visible.
  * For highlighters a stored fully opaque value means "default highlighter strength".
  */
 @Composable
@@ -205,102 +207,43 @@ internal fun ColorShadePopup(
     highlighter: Boolean,
     onDismiss: () -> Unit,
     onPick: (Int) -> Unit,
-    onDone: (Int) -> Unit = {}
+    onDone: (Int) -> Unit = {},
+    palette: List<Int> = emptyList()
 ) {
     var rgb by remember { mutableIntStateOf(current and 0xFFFFFF) }
-    val startAlpha = run {
-        val a = ((current ushr 24) and 0xFF) / 255f
-        when {
-            a <= 0f -> 1f
-            highlighter && a >= 0.99f -> 0xB4 / 255f
-            else -> a
-        }
-    }
-    var alpha by remember { mutableFloatStateOf(startAlpha) }
-    val minAlpha = 0.1f
-    val maxAlpha = if (highlighter) 0.98f else 1f
-
-    fun emit() {
-        val a = if (opacity) (alpha * 255f).roundToInt().coerceIn(1, 255) else 255
-        onPick((a shl 24) or rgb)
-    }
-
-    Dialog(
+    val eyedropper = LocalEyedropper.current
+    // The tool keeps its own transparency when the colour comes from the page instead of the panel.
+    val keepAlpha = ((current ushr 24) and 0xFF).let { if (it == 0) 255 else it }
+    Popup(
+        alignment = Alignment.TopEnd,
+        offset = IntOffset(x = -6, y = 92),
+        properties = PopupProperties(focusable = true, dismissOnClickOutside = true, dismissOnBackPress = true),
         onDismissRequest = {
             // Tapping outside (or Back) saves, same as Done.
             onDone(rgb)
             onDismiss()
         }
     ) {
-        Surface(
-            shape = RoundedCornerShape(26.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp
-        ) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                if (highlighter) {
-                    // The highlighter has its own palette: vivid colors only.
-                    VividColorGrid(selectedRgb = rgb) { argb ->
-                        rgb = argb and 0xFFFFFF
-                        emit()
-                    }
-                } else {
-                    FullColorGrid(selectedRgb = rgb) { argb ->
-                        rgb = argb and 0xFFFFFF
-                        emit()
-                    }
-                    BasicColorsRow(selectedRgb = rgb) { argb ->
-                        rgb = argb and 0xFFFFFF
-                        emit()
-                    }
+        ColorPanel(
+            palette = palette,
+            current = current,
+            opacity = opacity,
+            highlighter = highlighter,
+            onPick = { argb ->
+                rgb = argb and 0xFFFFFF
+                onPick(argb)
+            },
+            onEyedropper = {
+                onDismiss()
+                eyedropper.start?.invoke { sampled ->
+                    onPick((keepAlpha shl 24) or (sampled and 0xFFFFFF))
                 }
-                RecentColorsRow(selectedRgb = rgb) { argb ->
-                    rgb = argb and 0xFFFFFF
-                    emit()
-                }
-                if (opacity) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFCFCFCF))
-                        ) {
-                            Box(
-                                Modifier
-                                    .matchParentSize()
-                                    .background(Color(rgb or (0xFF shl 24)).copy(alpha = alpha))
-                            )
-                        }
-                        Text(
-                            text = stringResource(R.string.opacity) + "  " + (alpha * 100f).roundToInt() + "%",
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.padding(start = 12.dp)
-                        )
-                    }
-                    Slider(
-                        value = alpha.coerceIn(minAlpha, maxAlpha),
-                        onValueChange = {
-                            alpha = it
-                            emit()
-                        },
-                        valueRange = minAlpha..maxAlpha
-                    )
-                }
-                TextButton(
-                    onClick = {
-                        onDone(rgb)
-                        onDismiss()
-                    },
-                    modifier = Modifier.align(Alignment.End)
-                ) {
-                    Text(stringResource(R.string.done))
-                }
+            },
+            onDone = {
+                onDone(rgb)
+                onDismiss()
             }
-        }
+        )
     }
 }
 

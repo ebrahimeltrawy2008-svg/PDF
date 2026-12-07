@@ -906,6 +906,7 @@ private fun ColorDots(
             current = selectedArgb,
             opacity = opacity,
             highlighter = highlighter,
+            palette = dots,
             onDismiss = { editingIndex = null },
             onPick = { argb ->
                 onSelect(argb)

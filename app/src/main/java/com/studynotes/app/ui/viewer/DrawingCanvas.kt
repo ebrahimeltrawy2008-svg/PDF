@@ -44,6 +44,7 @@ fun DrawingCanvas(
     jumpPage: Int,
     jumpNonce: Int,
     onTwoFingerTap: () -> Unit,
+    onColorSampled: (Int) -> Unit = {},
     onTemporaryToolChanged: (ToolMode?) -> Unit,
     insetLeft: Int = 0,
     insetTop: Int = 0,
@@ -65,6 +66,7 @@ fun DrawingCanvas(
     val imageChangedCallback by rememberUpdatedState(onImageChanged)
     val selectionCallback by rememberUpdatedState(onSelectionChanged)
     val twoFingerCallback by rememberUpdatedState(onTwoFingerTap)
+    val colorSampledCallback by rememberUpdatedState(onColorSampled)
     val temporaryToolCallback by rememberUpdatedState(onTemporaryToolChanged)
 
     val listener = remember {
@@ -92,6 +94,7 @@ fun DrawingCanvas(
             override fun onSelectionChanged(page: Int, kind: Int, id: String?) = selectionCallback(page, kind, id)
             override fun onTapeTapped(tapeId: String) = tapTapeCallback(tapeId)
             override fun onTwoFingerTap() = twoFingerCallback()
+            override fun onColorSampled(argb: Int) = colorSampledCallback(argb)
             override fun onTemporaryToolChanged(tool: ToolMode?) = temporaryToolCallback(tool)
         }
     }

@@ -79,6 +79,9 @@ class DocumentView @JvmOverloads constructor(
         fun onSelectionChanged(page: Int, kind: Int, id: String?)
         fun onTapeTapped(tapeId: String)
         fun onTwoFingerTap()
+
+        /** A colour picked from the page by the eyedropper. */
+        fun onColorSampled(argb: Int) {}
         fun onTemporaryToolChanged(tool: ToolMode?)
     }
 
@@ -353,6 +356,25 @@ class DocumentView @JvmOverloads constructor(
         paperPaint.color = pageTint
         bitmapPaint.colorFilter = PorterDuffColorFilter(pageTint, PorterDuff.Mode.MULTIPLY)
         invalidate()
+    }
+
+    /** While true the next tap on a page picks that pixel's colour instead of drawing or scrolling. */
+    var eyedropperMode = false
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    /** The colour of the page pixel under a screen point, or null when the point is off any page. */
+    fun colorAt(sx: Float, sy: Float): Int? {
+        val page = pageIndexAtDocY(docY(sy))
+        if (page < 0 || page >= pageCount) return null
+        val (nx, ny) = toNormalized(sx, sy, page)
+        if (nx < 0f || nx > 1f || ny < 0f || ny > 1f) return null
+        val bitmap = lastBase[page] ?: return null
+        val x = (nx * bitmap.width).toInt().coerceIn(0, bitmap.width - 1)
+        val y = (ny * bitmap.height).toInt().coerceIn(0, bitmap.height - 1)
+        return bitmap.getPixel(x, y)
     }
 
     fun setAllowZoomOut(allow: Boolean) {
@@ -1109,6 +1131,12 @@ class DocumentView @JvmOverloads constructor(
         val kind = classify(event, 0)
         if (kind == Kind.PALM) {
             rejected.add(id)
+            return
+        }
+        if (eyedropperMode) {
+            val sampled = colorAt(event.getX(0), event.getY(0))
+            eyedropperMode = false
+            if (sampled != null) listener?.onColorSampled(sampled)
             return
         }
         val handle = selectionHandleAt(event.getX(0), event.getY(0))

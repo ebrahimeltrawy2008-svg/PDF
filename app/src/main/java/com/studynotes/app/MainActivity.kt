@@ -26,6 +26,8 @@ import com.studynotes.app.ui.theme.StudyNotesTheme
 import com.studynotes.app.ui.theme.ThemeMode
 import com.studynotes.app.ui.viewer.LocalPalettes
 import com.studynotes.app.ui.viewer.LocalRecentColors
+import com.studynotes.app.ui.viewer.EyedropperState
+import com.studynotes.app.ui.viewer.LocalEyedropper
 import com.studynotes.app.ui.viewer.LocalSizePresets
 import com.studynotes.app.ui.viewer.PaletteState
 import com.studynotes.app.ui.viewer.RecentColorsState
@@ -119,6 +121,7 @@ class MainActivity : ComponentActivity() {
                     scope.launch { app.settings.setPaletteColor(key, index, argb) }
                 }
             }
+            val eyedropperState = remember { EyedropperState() }
             val recentState = remember(recentColors) {
                 RecentColorsState(recentColors) { argb ->
                     scope.launch { app.settings.addRecentColor(argb) }
@@ -132,7 +135,8 @@ class MainActivity : ComponentActivity() {
                     CompositionLocalProvider(
                             LocalSizePresets provides presetsState,
                             LocalPalettes provides paletteState,
-                            LocalRecentColors provides recentState
+                            LocalRecentColors provides recentState,
+                            LocalEyedropper provides eyedropperState
                         ) {
                         AppNavigation(
                             openDocumentId = pendingDocumentId,

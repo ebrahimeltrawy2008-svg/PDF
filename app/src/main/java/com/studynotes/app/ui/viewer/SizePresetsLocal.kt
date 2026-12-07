@@ -24,3 +24,13 @@ class RecentColorsState(
 )
 
 val LocalRecentColors = compositionLocalOf { RecentColorsState(emptyList()) {} }
+
+/**
+ * The eyedropper: the colour window asks for a sample, the viewer arms the page and hands the
+ * colour that was tapped back through the callback it was given.
+ */
+class EyedropperState {
+    var start: ((apply: (Int) -> Unit) -> Unit)? = null
+}
+
+val LocalEyedropper = compositionLocalOf { EyedropperState() }

@@ -247,5 +247,8 @@
     <string name="study_covers_section">Covers</string>
     <string name="page_portrait">Portrait</string>
     <string name="page_landscape">Landscape</string>
+    <string name="color_tab_swatches">Swatches</string>
+    <string name="color_tab_spectrum">Spectrum</string>
+    <string name="color_eyedropper">Pick a colour from the page</string>
 </resources>
 

@@ -251,5 +251,8 @@
     <string name="study_covers_section">الأغلفة</string>
     <string name="page_portrait">طولية</string>
     <string name="page_landscape">بالعرض</string>
+    <string name="color_tab_swatches">نماذج</string>
+    <string name="color_tab_spectrum">طيف</string>
+    <string name="color_eyedropper">التقاط لون من الصفحة</string>
 </resources>
 
