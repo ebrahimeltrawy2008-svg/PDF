@@ -38,8 +38,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.core.graphics.ColorUtils
 import com.studynotes.app.R
@@ -212,11 +216,31 @@ internal fun ColorShadePopup(
 ) {
     var rgb by remember { mutableIntStateOf(current and 0xFFFFFF) }
     val eyedropper = LocalEyedropper.current
+    // Placed against the window, not against the colour dots, so nothing on the bar can drag the
+    // panel around while a colour changes. It sits under the dots, and above them when the bar is
+    // at the bottom of the screen.
+    val placement = remember {
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize
+            ): IntOffset {
+                val margin = 12
+                val below = anchorBounds.bottom + 8
+                val above = anchorBounds.top - popupContentSize.height - 8
+                val y = if (below + popupContentSize.height <= windowSize.height - margin) below
+                else above.coerceAtLeast(margin)
+                val x = (windowSize.width - popupContentSize.width - margin).coerceAtLeast(margin)
+                return IntOffset(x, y)
+            }
+        }
+    }
     // The tool keeps its own transparency when the colour comes from the page instead of the panel.
     val keepAlpha = ((current ushr 24) and 0xFF).let { if (it == 0) 255 else it }
     Popup(
-        alignment = Alignment.TopEnd,
-        offset = IntOffset(x = -6, y = 92),
+        popupPositionProvider = placement,
         properties = PopupProperties(focusable = true, dismissOnClickOutside = true, dismissOnBackPress = true),
         onDismissRequest = {
             // Tapping outside (or Back) saves, same as Done.

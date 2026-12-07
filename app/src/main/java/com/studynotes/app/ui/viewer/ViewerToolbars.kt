@@ -877,7 +877,8 @@ private fun ColorDots(
     val paletteState = LocalPalettes.current
     val recentState = LocalRecentColors.current
     val palette = paletteState.values[paletteKey] ?: emptyList()
-    val dots = if (palette.any { (it and 0xFFFFFF) == selectedRgb }) palette else palette + (selectedArgb or (0xFF shl 24))
+    val inPalette = palette.any { (it and 0xFFFFFF) == selectedRgb }
+    val dots = if (inPalette) palette else palette + (selectedArgb or (0xFF shl 24))
     val keepAlpha = ((selectedArgb ushr 24) and 0xFF).let { if (it == 0) 255 else it }
     dots.forEachIndexed { index, argb ->
         val selected = (argb and 0xFFFFFF) == selectedRgb
@@ -899,6 +900,9 @@ private fun ColorDots(
                 )
         )
     }
+    // The slot for a colour that is not in the palette is always there, so the row never grows or
+    // shrinks while a colour changes and nothing on the bar moves.
+    if (inPalette) Spacer(Modifier.size(sz(26, 22)))
     editingIndex?.let { index ->
         val baseRgb = dots.getOrNull(index)?.and(0xFFFFFF)
         ColorShadePopup(
@@ -906,7 +910,7 @@ private fun ColorDots(
             current = selectedArgb,
             opacity = opacity,
             highlighter = highlighter,
-            palette = dots,
+            palette = recentState.colors,
             onDismiss = { editingIndex = null },
             onPick = { argb ->
                 onSelect(argb)

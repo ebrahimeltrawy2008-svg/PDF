@@ -98,7 +98,6 @@ private fun SwatchSquareGrid(rows: List<List<Int>>, columns: Int, selectedRgb: I
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
     ) {
         rows.forEach { row ->
             Row(Modifier.fillMaxWidth()) {
@@ -273,13 +272,7 @@ internal fun ColorPanel(
 
     FrostedPanel(modifier = Modifier.width(296.dp), contentPadding = 12.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                    .padding(3.dp)
-            ) {
+            Row(modifier = Modifier.weight(1f)) {
                 TabChip(stringResource(R.string.color_tab_swatches), !onSpectrum, Modifier.weight(1f)) {
                     onSpectrum = false
                 }
@@ -325,7 +318,6 @@ internal fun ColorPanel(
                     .size(width = 54.dp, height = 34.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color(rgb or (0xFF shl 24)))
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
             )
             if (opacity) {
                 Spacer(Modifier.width(10.dp))

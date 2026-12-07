@@ -1,6 +1,5 @@
 package com.studynotes.app.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -22,7 +21,6 @@ fun GlassSurface(
         modifier = modifier,
         shape = shape,
         color = glass.container,
-        border = BorderStroke(1.dp, glass.border),
         tonalElevation = 0.dp,
         shadowElevation = shadowElevation,
         content = content

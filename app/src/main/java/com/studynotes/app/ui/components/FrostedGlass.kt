@@ -2,7 +2,6 @@ package com.studynotes.app.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -15,7 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
@@ -48,8 +46,8 @@ private val specks: List<Speck> = run {
 @Composable
 fun FrostedPanel(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(26.dp),
-    shadowElevation: Dp = 22.dp,
+    shape: Shape = RoundedCornerShape(30.dp),
+    shadowElevation: Dp = 20.dp,
     contentPadding: Dp = 14.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -60,7 +58,13 @@ fun FrostedPanel(
 
     Box(
         modifier = modifier
-            .shadow(shadowElevation, shape, clip = false)
+            .shadow(
+                elevation = shadowElevation,
+                shape = shape,
+                clip = false,
+                ambientColor = Color.Black.copy(alpha = 0.16f),
+                spotColor = Color.Black.copy(alpha = 0.20f)
+            )
             .clip(shape)
             .background(base.copy(alpha = if (dark) 0.88f else 0.9f))
     ) {
@@ -73,21 +77,6 @@ fun FrostedPanel(
                 )
             }
         }
-        // The light catching the top edge of the glass.
-        Box(
-            Modifier
-                .matchParentSize()
-                .border(
-                    width = 1.dp,
-                    brush = Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = if (dark) 0.22f else 0.9f),
-                            Color.White.copy(alpha = if (dark) 0.06f else 0.25f)
-                        )
-                    ),
-                    shape = shape
-                )
-        )
         Column(modifier = Modifier.padding(contentPadding), content = content)
     }
 }
