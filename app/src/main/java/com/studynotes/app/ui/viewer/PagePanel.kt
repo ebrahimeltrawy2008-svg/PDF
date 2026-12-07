@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GridView
@@ -56,6 +58,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -207,9 +210,13 @@ fun PagePanel(
     expanded: Boolean,
     clipboardCount: Int,
     cacheKey: String,
+    layoutToken: Int,
     thumbDirty: Set<Int>,
     onPageAnnotations: suspend (Int) -> PageAnnotations?,
     onThumbDrawn: (Int) -> Unit,
+    bookmarkColors: Map<Int, List<Int>>,
+    onBookmarks: (Int) -> Unit,
+    onShowBookmarks: () -> Unit,
     onExpandedChange: (Boolean) -> Unit,
     onClose: () -> Unit,
     onJump: (Int) -> Unit,
@@ -281,10 +288,14 @@ fun PagePanel(
                 }
                 val edited = page in dirtyNow
                 if (!edited && thumbs[page] != null) continue
+                // The page order has to be the one on screen before anything is drawn, or the picture
+                // stored for this page would be the page that used to be in its place.
+                pageSource.awaitLayout(layoutToken)
                 val drawing = runCatching { onPageAnnotations(page) }.getOrNull()
                 val drawn = runCatching {
                     PageComposer.render(context, pageSource, page, THUMB_WIDTH_PX, drawing)
                 }.getOrNull() ?: continue
+                if (pageSource.layoutVersion != layoutToken) continue
                 PageThumbs.store(context, cacheKey, page, THUMB_WIDTH_PX, drawn)
                 thumbs[page] = drawn
                 if (edited) onThumbDrawn(page)
@@ -387,6 +398,13 @@ fun PagePanel(
                         maxLines = 1
                     )
                 }
+                IconButton(onClick = onShowBookmarks) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bookmarks,
+                        contentDescription = stringResource(R.string.bookmarks_title),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 IconButton(onClick = { onExpandedChange(!expanded) }) {
                     Icon(
                         imageVector = if (expanded) Icons.Rounded.ViewList else Icons.Rounded.GridView,
@@ -427,7 +445,9 @@ fun PagePanel(
                         isSelected = page in selected,
                         canPaste = clipboardCount > 0,
                         bitmap = thumbs[page],
+                        marks = bookmarkColors[page].orEmpty(),
                         onRequest = { requestThumb(page) },
+                        onBookmarks = { onBookmarks(page) },
                         modifier = Modifier
                             .then(
                                 if (dragging) Modifier.zIndex(1f)
@@ -542,7 +562,9 @@ private fun PageCell(
     isSelected: Boolean,
     canPaste: Boolean,
     bitmap: Bitmap?,
+    marks: List<Int>,
     onRequest: () -> Unit,
+    onBookmarks: () -> Unit,
     onClick: () -> Unit,
     onDelete: () -> Unit,
     onCut: () -> Unit,
@@ -554,10 +576,17 @@ private fun PageCell(
 ) {
     val size = source?.pageSize(page)
     val ratio = if (size != null && size.width > 1f && size.height > 1f) size.width / size.height else 0.707f
+    // The page being read is marked with a solid frame and a second ring inside it, so it stands out
+    // at a glance from the pages around it without the frame growing into the picture.
     val borderColor = when {
         isSelected -> MaterialTheme.colorScheme.primary
-        isCurrent -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+        isCurrent -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+    }
+    val borderWidth = when {
+        isSelected -> 2.dp
+        isCurrent -> 2.dp
+        else -> 1.dp
     }
     LaunchedEffect(cacheKey, page, source) {
         if (source != null) onRequest()
@@ -572,7 +601,7 @@ private fun PageCell(
                 .clip(RoundedCornerShape(10.dp))
                 .background(Color.White)
                 .border(
-                    width = if (isSelected || isCurrent) 2.dp else 1.dp,
+                    width = borderWidth,
                     color = borderColor,
                     shape = RoundedCornerShape(10.dp)
                 )
@@ -594,6 +623,38 @@ private fun PageCell(
                         color = MaterialTheme.colorScheme.outline
                     )
                 }
+            }
+            if (marks.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(5.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.35f))
+                        .padding(horizontal = 4.dp, vertical = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    marks.take(4).forEach { color ->
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(Color(color))
+                        )
+                    }
+                }
+            }
+            if (isCurrent) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(3.dp)
+                        .border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(7.dp)
+                        )
+                )
             }
             if (isSelected) {
                 Box(
@@ -636,6 +697,7 @@ private fun PageCell(
                     )
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    PageMenuItem(R.string.page_menu_bookmarks, true) { menuOpen = false; onBookmarks() }
                     PageMenuItem(R.string.page_menu_delete, true) { menuOpen = false; onDelete() }
                     PageMenuItem(R.string.page_menu_cut, true) { menuOpen = false; onCut() }
                     PageMenuItem(R.string.page_menu_copy, true) { menuOpen = false; onCopy() }
@@ -696,28 +758,6 @@ private fun PanelAction(
     }
 }
 
-/** Asks which kind of study page to add after the chosen page. */
-@Composable
-fun StudyPageDialog(
-    onDismiss: () -> Unit,
-    onPick: (String) -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.study_page_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                StudyPageOption(StudyPageTemplates.RULED, R.string.study_page_ruled, onPick)
-                StudyPageOption(StudyPageTemplates.GRID, R.string.study_page_grid, onPick)
-                StudyPageOption(StudyPageTemplates.BLANK, R.string.study_page_blank, onPick)
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-        }
-    )
-}
-
 /** Asks whether the pages go before or after the first page, which is the only page with two sides. */
 @Composable
 fun InsertPositionDialog(
@@ -736,58 +776,4 @@ fun InsertPositionDialog(
             TextButton(onClick = { onPick(false) }) { Text(stringResource(R.string.insert_after)) }
         }
     )
-}
-
-@Composable
-private fun StudyPageOption(style: String, label: Int, onPick: (String) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable { onPick(style) }
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        TemplatePreview(
-            style = style,
-            modifier = Modifier
-                .width(44.dp)
-                .height(62.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp))
-        )
-        Text(text = stringResource(label), style = MaterialTheme.typography.bodyLarge)
-    }
-}
-
-@Composable
-private fun TemplatePreview(style: String, modifier: Modifier) {
-    val lineColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
-    Canvas(modifier) {
-        drawRect(Color.White)
-        val step = size.height / 8f
-        when (style) {
-            StudyPageTemplates.RULED -> {
-                var y = step
-                while (y < size.height - 1f) {
-                    drawLine(lineColor, Offset(size.width * 0.14f, y), Offset(size.width * 0.9f, y), strokeWidth = 1f)
-                    y += step
-                }
-            }
-            StudyPageTemplates.GRID -> {
-                var y = step
-                while (y < size.height - 1f) {
-                    drawLine(lineColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
-                    y += step
-                }
-                var x = step
-                while (x < size.width - 1f) {
-                    drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
-                    x += step
-                }
-            }
-            else -> Unit
-        }
-    }
 }

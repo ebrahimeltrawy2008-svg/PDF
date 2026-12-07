@@ -12,6 +12,7 @@ import android.util.LruCache
 import android.util.SizeF
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -94,6 +95,17 @@ class PdfPageSource(
 
     suspend fun open(): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock { openLocked() }
+    }
+
+    /**
+     * Waits until the page order in use is [token]. A page drawn before the new order is in place would
+     * be the page that used to sit at that position, which is what a thumbnail built at that moment
+     * would show for good.
+     */
+    suspend fun awaitLayout(token: Int, timeoutMs: Long = 3000L) {
+        if (layoutVersion == token) return
+        val deadline = android.os.SystemClock.uptimeMillis() + timeoutMs
+        while (layoutVersion != token && android.os.SystemClock.uptimeMillis() < deadline) delay(16L)
     }
 
     /**

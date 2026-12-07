@@ -12,8 +12,12 @@ import com.studynotes.app.data.local.AppDatabase
 import com.studynotes.app.data.local.entity.DefaultFolderColor
 import com.studynotes.app.data.local.entity.DocumentEntity
 import com.studynotes.app.data.local.entity.FolderEntity
+import com.studynotes.app.data.local.entity.BookmarkCategoryEntity
 import com.studynotes.app.data.local.entity.PageAnnotationEntity
+import com.studynotes.app.data.local.entity.PageBookmarkEntity
 import com.studynotes.app.data.model.PageAnnotations
+import com.studynotes.app.pdf.PageLayouts
+import com.studynotes.app.pdf.PageRef
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -29,6 +33,7 @@ class AppRepository(context: Context, db: AppDatabase) {
     private val folderDao = db.folderDao()
     private val documentDao = db.documentDao()
     private val annotationDao = db.pageAnnotationDao()
+    private val bookmarkDao = db.bookmarkDao()
 
     // ---------- Folders ----------
 
@@ -136,6 +141,57 @@ class AppRepository(context: Context, db: AppDatabase) {
                 document.copy(id = id)
             }
         }
+    }
+
+    /**
+     * Makes a note that has no PDF behind it: a one-page blank file is written into the app's own
+     * storage so the reader has a real file to open, and the note's first page is a study page or a
+     * cover of the size and shape chosen. Everything the note shows afterwards is page layout.
+     */
+    suspend fun createNote(
+        title: String,
+        folderId: Long?,
+        template: String,
+        landscape: Boolean
+    ): Result<DocumentEntity> = withContext(Dispatchers.IO) {
+        runCatching {
+            val widthPt = if (landscape) 842f else 595f
+            val heightPt = if (landscape) 595f else 842f
+            val file = writeNoteFile()
+            val pages = listOf(PageRef.studyPage(template, widthPt, heightPt))
+            val document = DocumentEntity(
+                folderId = folderId,
+                title = title.ifBlank { "Untitled" },
+                uriString = Uri.fromFile(file).toString(),
+                fileSizeBytes = file.length(),
+                pageCount = pages.size,
+                pageLayout = PageLayouts.toStored(pages)
+            )
+            try {
+                val id = documentDao.insert(document)
+                document.copy(id = id)
+            } catch (e: Exception) {
+                file.delete()
+                throw e
+            }
+        }
+    }
+
+    /** A one-page blank PDF for a note that is made inside the app. */
+    private fun writeNoteFile(): File {
+        val dir = File(appContext.filesDir, "notes").apply { mkdirs() }
+        val file = File(dir, UUID.randomUUID().toString() + ".pdf")
+        val pdf = android.graphics.pdf.PdfDocument()
+        try {
+            val info = android.graphics.pdf.PdfDocument.PageInfo.Builder(595, 842, 1).create()
+            val page = pdf.startPage(info)
+            page.canvas.drawColor(android.graphics.Color.WHITE)
+            pdf.finishPage(page)
+            file.outputStream().use { out -> pdf.writeTo(out) }
+        } finally {
+            pdf.close()
+        }
+        return file
     }
 
     /** Copies the PDF into the app's own storage and registers the copy, so the entry keeps
@@ -259,8 +315,10 @@ class AppRepository(context: Context, db: AppDatabase) {
 
     private fun importedDir() = File(appContext.filesDir, "imported")
 
+    private fun notesDir() = File(appContext.filesDir, "notes")
+
     private fun deleteLocalCopies(uris: List<String>) {
-        val copyDirs = listOf(openedDir(), importedDir())
+        val copyDirs = listOf(openedDir(), importedDir(), notesDir())
         uris.forEach { s ->
             val uri = Uri.parse(s)
             if (uri.scheme == "file") {
@@ -294,7 +352,8 @@ class AppRepository(context: Context, db: AppDatabase) {
         layout: String?,
         pageCount: Int,
         annotations: Map<Int, PageAnnotations>,
-        lastPage: Int
+        lastPage: Int,
+        bookmarks: Map<Int, List<Long>>? = null
     ) {
         database.withTransaction {
             annotationDao.deleteForDocument(documentId)
@@ -314,8 +373,50 @@ class AppRepository(context: Context, db: AppDatabase) {
             }
             documentDao.updateLayout(documentId, layout, pageCount)
             documentDao.updateLastOpened(documentId, lastPage, System.currentTimeMillis())
+            // Bookmarks belong to the page they mark, so they move with it when pages are rearranged.
+            if (bookmarks != null) {
+                bookmarkDao.deleteForDocument(documentId)
+                bookmarks.forEach { (page, categories) ->
+                    categories.forEach { categoryId ->
+                        bookmarkDao.add(
+                            PageBookmarkEntity(
+                                documentId = documentId,
+                                pageIndex = page,
+                                categoryId = categoryId
+                            )
+                        )
+                    }
+                }
+            }
         }
     }
+
+    // ---------- Bookmarks ----------
+
+    fun observeBookmarkCategories(): Flow<List<BookmarkCategoryEntity>> = bookmarkDao.observeCategories()
+
+    fun observePageBookmarks(documentId: Long): Flow<List<PageBookmarkEntity>> =
+        bookmarkDao.observeForDocument(documentId)
+
+    suspend fun addBookmarkCategory(name: String, color: Int): Long {
+        val position = bookmarkDao.lastPosition() + 1
+        return bookmarkDao.insertCategory(
+            BookmarkCategoryEntity(name = name.trim(), color = color, position = position)
+        )
+    }
+
+    suspend fun updateBookmarkCategory(id: Long, name: String, color: Int) =
+        bookmarkDao.updateCategory(id, name.trim(), color)
+
+    suspend fun deleteBookmarkCategory(id: Long) = bookmarkDao.deleteCategory(id)
+
+    suspend fun addPageBookmark(documentId: Long, pageIndex: Int, categoryId: Long) =
+        bookmarkDao.add(
+            PageBookmarkEntity(documentId = documentId, pageIndex = pageIndex, categoryId = categoryId)
+        )
+
+    suspend fun removePageBookmark(documentId: Long, pageIndex: Int, categoryId: Long) =
+        bookmarkDao.remove(documentId, pageIndex, categoryId)
 
     /**
      * Copies a PDF the reader picked into the app's own storage, so its pages can be inserted into a

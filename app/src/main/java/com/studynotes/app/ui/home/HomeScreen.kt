@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.Edit
@@ -91,11 +92,13 @@ import com.studynotes.app.data.local.entity.DocumentEntity
 import com.studynotes.app.data.local.entity.FolderEntity
 import com.studynotes.app.data.model.ViewMode
 import com.studynotes.app.ui.components.GlassSurface
+import com.studynotes.app.ui.components.NewNoteDialog
 import com.studynotes.app.ui.theme.ThemeMode
 import kotlinx.coroutines.launch
 
 private sealed interface HomeDialog {
     data object None : HomeDialog
+    data object NewNote : HomeDialog
     data object CreateFolder : HomeDialog
     data class EditFolder(val folder: FolderEntity) : HomeDialog
     data class RenameDocument(val document: DocumentEntity) : HomeDialog
@@ -147,6 +150,8 @@ fun HomeScreen(
                 is HomeEvent.ImportFailed -> context.getString(R.string.import_failed)
                 HomeEvent.InvalidMove -> context.getString(R.string.invalid_move)
                 HomeEvent.NameRequired -> context.getString(R.string.name_required)
+                is HomeEvent.NoteCreated -> context.getString(R.string.note_created, event.title)
+                HomeEvent.NoteCreateFailed -> context.getString(R.string.note_create_failed)
             }
             snackbarHostState.currentSnackbarData?.dismiss()
             scope.launch { snackbarHostState.showSnackbar(message) }
@@ -206,6 +211,13 @@ fun HomeScreen(
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                SmallFloatingActionButton(
+                    onClick = { dialog = HomeDialog.NewNote },
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                ) {
+                    Icon(Icons.Rounded.NoteAdd, contentDescription = stringResource(R.string.new_note_title))
+                }
                 SmallFloatingActionButton(
                     onClick = { dialog = HomeDialog.CreateFolder },
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -462,6 +474,14 @@ fun HomeScreen(
 
     when (val current = dialog) {
         HomeDialog.None -> Unit
+        HomeDialog.NewNote -> NewNoteDialog(
+            defaultName = "",
+            onDismiss = { dialog = HomeDialog.None },
+            onCreate = { name, style, landscape ->
+                viewModel.createNote(name, style, landscape)
+                dialog = HomeDialog.None
+            }
+        )
         HomeDialog.CreateFolder -> FolderEditDialog(
             title = stringResource(R.string.create_folder_title),
             initialName = "",

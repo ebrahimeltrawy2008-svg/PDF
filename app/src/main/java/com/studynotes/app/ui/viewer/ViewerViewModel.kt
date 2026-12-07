@@ -9,6 +9,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.studynotes.app.StudyNotesApp
 import com.studynotes.app.data.AppRepository
+import com.studynotes.app.data.local.entity.BookmarkCategoryEntity
 import com.studynotes.app.data.local.entity.DocumentEntity
 import com.studynotes.app.data.model.ImageData
 import com.studynotes.app.data.model.PageAnnotations
@@ -32,6 +33,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,6 +54,17 @@ class ViewerViewModel(
 
     private val _pages = MutableStateFlow<Map<Int, PageEditState>>(emptyMap())
     val pages: StateFlow<Map<Int, PageEditState>> = _pages.asStateFlow()
+
+    /** The bookmark categories, in the order they are shown; the five the app starts with are rows too. */
+    val bookmarkCategories: StateFlow<List<BookmarkCategoryEntity>> =
+        repository.observeBookmarkCategories()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Which categories mark which page of this document. */
+    val pageBookmarks: StateFlow<Map<Int, List<Long>>> =
+        repository.observePageBookmarks(documentId)
+            .map { list -> list.groupBy({ it.pageIndex }, { it.categoryId }) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     private val _toolState = toolStateFlow
     val toolState: StateFlow<ToolState> = _toolState.asStateFlow()
@@ -137,6 +150,33 @@ class ViewerViewModel(
         if (_thumbDirty.value.contains(pageIndex)) return
         _thumbDirty.update { it + pageIndex }
         writeThumbDirty(_thumbDirty.value)
+    }
+
+    // ---------- Bookmarks ----------
+
+    fun toggleBookmark(pageIndex: Int, categoryId: Long) {
+        val marked = pageBookmarks.value[pageIndex]?.contains(categoryId) == true
+        viewModelScope.launch {
+            if (marked) {
+                repository.removePageBookmark(documentId, pageIndex, categoryId)
+            } else {
+                repository.addPageBookmark(documentId, pageIndex, categoryId)
+            }
+        }
+    }
+
+    fun addBookmarkCategory(name: String, color: Int) {
+        if (name.isBlank()) return
+        viewModelScope.launch { repository.addBookmarkCategory(name, color) }
+    }
+
+    fun updateBookmarkCategory(id: Long, name: String, color: Int) {
+        if (name.isBlank()) return
+        viewModelScope.launch { repository.updateBookmarkCategory(id, name, color) }
+    }
+
+    fun deleteBookmarkCategory(id: Long) {
+        viewModelScope.launch { repository.deleteBookmarkCategory(id) }
     }
 
     fun onPageChanged(pageIndex: Int) {
@@ -486,14 +526,42 @@ class ViewerViewModel(
         undoAnnotations = null
         _canUndoPages.value = false
         _pendingPage.value = undoLastPage
+        val target = PageLayouts.parse(undoLayout, undoPageCount)
         repository.applyPageStructure(
             documentId = documentId,
             layout = undoLayout,
             pageCount = undoPageCount,
             annotations = annotations,
-            lastPage = undoLastPage
+            lastPage = undoLastPage,
+            bookmarks = remappedBookmarks(currentLayout(), target)
         )
         return true
+    }
+
+    /**
+     * Where each page went, matched by what the page is rather than by its number, so a bookmark stays
+     * on the page it marks through a reorder, a delete, a paste or an insert.
+     */
+    private fun pageRemap(old: List<PageRef>, new: List<PageRef>): Map<Int, Int> {
+        val unused = HashMap<PageRef, ArrayDeque<Int>>()
+        old.forEachIndexed { index, ref ->
+            unused.getOrPut(ref) { ArrayDeque() }.addLast(index)
+        }
+        val map = HashMap<Int, Int>()
+        new.forEachIndexed { newIndex, ref ->
+            val queue = unused[ref] ?: return@forEachIndexed
+            val oldIndex = queue.removeFirstOrNull() ?: return@forEachIndexed
+            map[oldIndex] = newIndex
+        }
+        return map
+    }
+
+    /** Bookmarks moved to the page numbers they end up on, for a change of page arrangement. */
+    private fun remappedBookmarks(old: List<PageRef>, new: List<PageRef>): Map<Int, List<Long>> {
+        val remap = pageRemap(old, new)
+        return pageBookmarks.value.entries
+            .mapNotNull { entry -> remap[entry.key]?.let { it to entry.value } }
+            .toMap()
     }
 
     private suspend fun applyStructure(
@@ -503,6 +571,7 @@ class ViewerViewModel(
         previous: Map<Int, PageAnnotations>? = null
     ): Boolean {
         val doc = repository.getDocument(documentId) ?: return false
+        val previousLayout = PageLayouts.parse(doc.pageLayout, doc.pageCount)
         undoLayout = doc.pageLayout
         undoPageCount = doc.pageCount
         undoLastPage = doc.lastOpenedPage
@@ -521,7 +590,8 @@ class ViewerViewModel(
             layout = PageLayouts.toStored(pages),
             pageCount = pages.size,
             annotations = annotations,
-            lastPage = landing
+            lastPage = landing,
+            bookmarks = remappedBookmarks(previousLayout, pages)
         )
         // Every page number now holds a different page, so every panel thumbnail has to be drawn again.
         for (page in 0 until pages.size) markThumbDirty(page)

@@ -107,6 +107,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.studynotes.app.ui.components.BookmarksListDialog
+import com.studynotes.app.ui.components.PageBookmarksDialog
+import com.studynotes.app.ui.components.StudyPageDialog
 import com.studynotes.app.R
 import com.studynotes.app.StudyNotesApp
 import com.studynotes.app.data.ImageStore
@@ -165,6 +168,8 @@ fun PdfViewerScreen(
     val revealed by viewModel.revealedTapeIds.collectAsStateWithLifecycle()
     val clipboardCount by viewModel.clipboardCount.collectAsStateWithLifecycle()
     val thumbDirty by viewModel.thumbDirty.collectAsStateWithLifecycle()
+    val bookmarkCategories by viewModel.bookmarkCategories.collectAsStateWithLifecycle()
+    val pageBookmarks by viewModel.pageBookmarks.collectAsStateWithLifecycle()
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
     val edge by settings.toolbarEdge.collectAsStateWithLifecycle(initialValue = ToolbarEdge.TOP)
     val allowZoomOut by settings.allowZoomOut.collectAsStateWithLifecycle(initialValue = false)
@@ -181,6 +186,14 @@ fun PdfViewerScreen(
     var selectedPages by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var pendingDelete by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var askInsert by remember { mutableStateOf<InsertKind?>(null) }
+    var bookmarkPage by remember { mutableStateOf<Int?>(null) }
+    var showBookmarks by remember { mutableStateOf(false) }
+    val bookmarkColorById = remember(bookmarkCategories) {
+        bookmarkCategories.associate { it.id to it.color }
+    }
+    val bookmarkColors = remember(pageBookmarks, bookmarkColorById) {
+        pageBookmarks.mapValues { entry -> entry.value.mapNotNull { bookmarkColorById[it] } }
+    }
     var pendingPdfAt by remember { mutableIntStateOf(1) }
     var pendingStudyAt by remember { mutableIntStateOf(1) }
     var showStudyPages by remember { mutableStateOf(false) }
@@ -911,9 +924,13 @@ fun PdfViewerScreen(
                     expanded = pagesExpanded,
                     clipboardCount = clipboardCount,
                     cacheKey = "$documentId:${pageLayout.hashCode()}:$pageCount",
+                    layoutToken = (pageLayout ?: "").hashCode(),
                     thumbDirty = thumbDirty,
                     onPageAnnotations = { page -> viewModel.annotationsFor(page) },
                     onThumbDrawn = { page -> viewModel.clearThumbDirty(page) },
+                    bookmarkColors = bookmarkColors,
+                    onBookmarks = { page -> bookmarkPage = page },
+                    onShowBookmarks = { showBookmarks = true },
                     onExpandedChange = { pagesExpanded = it },
                     onClose = { closePages() },
                     onJump = { page ->
@@ -1031,12 +1048,16 @@ fun PdfViewerScreen(
     if (showStudyPages) {
         StudyPageDialog(
             onDismiss = { showStudyPages = false },
-            onPick = { style ->
+            onPick = { style, landscape ->
                 showStudyPages = false
                 val at = pendingStudyAt
                 val anchorSize = source?.pageSize(at.coerceIn(0, (pageCount - 1).coerceAtLeast(0)))
-                val widthPt = anchorSize?.width ?: 595f
-                val heightPt = anchorSize?.height ?: 842f
+                // A new page follows the size of the page it goes next to, and the picker decides which
+                // way round it is, so a landscape page sits in a portrait document and the other way round.
+                val longSide = anchorSize?.let { maxOf(it.width, it.height) } ?: 842f
+                val shortSide = anchorSize?.let { minOf(it.width, it.height) } ?: 595f
+                val widthPt = if (landscape) longSide else shortSide
+                val heightPt = if (landscape) shortSide else longSide
                 scope.launch {
                     val done = viewModel.insertStudyPageAt(at, style, widthPt, heightPt)
                     if (done) selectedPages = emptySet()
@@ -1045,6 +1066,33 @@ fun PdfViewerScreen(
                     )
                 }
             }
+        )
+    }
+
+    val markedPage = bookmarkPage
+    if (markedPage != null) {
+        PageBookmarksDialog(
+            page = markedPage,
+            categories = bookmarkCategories,
+            marked = pageBookmarks[markedPage].orEmpty(),
+            onToggle = { categoryId -> viewModel.toggleBookmark(markedPage, categoryId) },
+            onAddCategory = { name, color -> viewModel.addBookmarkCategory(name, color) },
+            onDeleteCategory = { id -> viewModel.deleteBookmarkCategory(id) },
+            onDismiss = { bookmarkPage = null }
+        )
+    }
+
+    if (showBookmarks) {
+        BookmarksListDialog(
+            marks = pageBookmarks,
+            categories = bookmarkCategories,
+            onJump = { page ->
+                showBookmarks = false
+                jumpPage = page
+                jumpNonce++
+                closePages()
+            },
+            onDismiss = { showBookmarks = false }
         )
     }
 

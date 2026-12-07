@@ -5,6 +5,7 @@ import android.graphics.Paint
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * One page of a document as the viewer shows it: either a page of a PDF file, or a study page made
@@ -85,11 +86,30 @@ object PageLayouts {
     }
 }
 
-/** Draws the study pages the app makes itself. */
+/** Draws the study pages the app makes itself: shaped pages, and covers for the first page of a note. */
 object StudyPageTemplates {
     const val BLANK = "blank"
     const val RULED = "ruled"
+    const val WIDE = "wide"
     const val GRID = "grid"
+    const val DOT = "dot"
+    const val CORNELL = "cornell"
+    const val TWO_COL = "twocol"
+    const val CHECKLIST = "checklist"
+
+    const val COVER_BAND = "cover_band"
+    const val COVER_FRAME = "cover_frame"
+    const val COVER_ARC = "cover_arc"
+    const val COVER_STRIPES = "cover_stripes"
+    const val COVER_DOTS = "cover_dots"
+
+    /** Page shapes, in the order the picker shows them. */
+    val PAGES = listOf(RULED, WIDE, GRID, DOT, CORNELL, TWO_COL, CHECKLIST, BLANK)
+
+    /** Covers: the first page of a note, drawn with the same lines the pages are drawn with. */
+    val COVERS = listOf(COVER_BAND, COVER_FRAME, COVER_ARC, COVER_STRIPES, COVER_DOTS)
+
+    fun isCover(style: String?): Boolean = style != null && COVERS.contains(style)
 
     private val paper = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFFFFFFF.toInt()
@@ -100,35 +120,194 @@ object StudyPageTemplates {
         style = Paint.Style.STROKE
         strokeWidth = 1.4f
     }
+    private val softRule = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFDED8CA.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 1.1f
+    }
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFB9B2A0.toInt()
+        style = Paint.Style.FILL
+    }
+    private val accent = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0xFF8C5A2B.toInt()
+    }
+    private val accentLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        color = 0xFF8C5A2B.toInt()
+    }
+    private val titleBar = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0xFFFFFFFF.toInt()
+    }
 
     fun draw(canvas: Canvas, width: Float, height: Float, style: String?) {
         canvas.drawRect(0f, 0f, width, height, paper)
         if (width <= 1f || height <= 1f || style == null) return
-        rule.strokeWidth = max(1f, width / 500f)
+        val unit = min(width, height)
+        rule.strokeWidth = max(1f, unit / 420f)
+        softRule.strokeWidth = max(0.8f, unit / 620f)
         val step = height / 30f
         when (style) {
             RULED -> {
-                val left = width * 0.07f
-                val right = width * 0.95f
                 var y = step
                 while (y < height - 1f) {
-                    canvas.drawLine(left, y, right, y, rule)
+                    canvas.drawLine(width * 0.07f, y, width * 0.95f, y, rule)
                     y += step
+                }
+            }
+            WIDE -> {
+                val wideStep = height / 20f
+                var y = wideStep
+                while (y < height - 1f) {
+                    canvas.drawLine(width * 0.07f, y, width * 0.95f, y, softRule)
+                    y += wideStep
                 }
             }
             GRID -> {
                 var y = step
                 while (y < height - 1f) {
-                    canvas.drawLine(0f, y, width, y, rule)
+                    canvas.drawLine(0f, y, width, y, softRule)
                     y += step
                 }
                 var x = step
                 while (x < width - 1f) {
-                    canvas.drawLine(x, 0f, x, height, rule)
+                    canvas.drawLine(x, 0f, x, height, softRule)
                     x += step
                 }
             }
+            DOT -> {
+                val radius = max(0.7f, unit / 560f)
+                var y = step
+                while (y < height - 1f) {
+                    var x = step
+                    while (x < width - 1f) {
+                        canvas.drawCircle(x, y, radius, dotPaint)
+                        x += step
+                    }
+                    y += step
+                }
+            }
+            CORNELL -> {
+                val top = height * 0.22f
+                val left = width * 0.26f
+                canvas.drawLine(0f, top, width, top, rule)
+                canvas.drawLine(left, top, left, height, rule)
+                var y = top + step
+                while (y < height - 1f) {
+                    canvas.drawLine(left, y, width * 0.95f, y, softRule)
+                    y += step
+                }
+            }
+            TWO_COL -> {
+                val mid = width * 0.5f
+                canvas.drawLine(mid, 0f, mid, height, rule)
+                var y = step
+                while (y < height - 1f) {
+                    canvas.drawLine(width * 0.05f, y, mid - width * 0.04f, y, softRule)
+                    canvas.drawLine(mid + width * 0.04f, y, width * 0.95f, y, softRule)
+                    y += step
+                }
+            }
+            CHECKLIST -> {
+                val box = unit * 0.034f
+                var y = step
+                while (y < height - 1f) {
+                    canvas.drawRect(width * 0.07f, y - box / 2f, width * 0.07f + box, y + box / 2f, rule)
+                    canvas.drawLine(width * 0.07f + box * 1.9f, y, width * 0.93f, y, softRule)
+                    y += step
+                }
+            }
+            COVER_BAND -> {
+                accent.color = 0xFF8C5A2B.toInt()
+                canvas.drawRect(0f, 0f, width, height * 0.34f, accent)
+                titleLines(canvas, width * 0.1f, height * 0.14f, width * 0.62f, unit, 3, titleBar)
+                titleLines(canvas, width * 0.1f, height * 0.46f, width * 0.8f, unit, 6, softRule, height * 0.075f)
+            }
+            COVER_FRAME -> {
+                accentLine.color = 0xFF6B7F8C.toInt()
+                accentLine.strokeWidth = max(1.4f, unit / 300f)
+                val inset = unit * 0.06f
+                canvas.drawRect(inset, inset, width - inset, height - inset, accentLine)
+                accentLine.strokeWidth = max(0.8f, unit / 620f)
+                val inner = inset * 1.35f
+                canvas.drawRect(inner, inner, width - inner, height - inner, accentLine)
+                titleLines(canvas, width * 0.2f, height * 0.26f, width * 0.6f, unit, 3, rule, height * 0.06f)
+                titleLines(canvas, width * 0.2f, height * 0.46f, width * 0.6f, unit, 5, softRule, height * 0.07f)
+            }
+            COVER_ARC -> {
+                accent.color = 0xFFB0743F.toInt()
+                accent.alpha = 40
+                canvas.drawCircle(width, height, min(width, height) * 0.62f, accent)
+                accent.alpha = 255
+                accentLine.color = 0xFFB0743F.toInt()
+                accentLine.strokeWidth = max(1.6f, unit / 280f)
+                canvas.drawCircle(width, height, min(width, height) * 0.62f, accentLine)
+                titleLines(canvas, width * 0.1f, height * 0.16f, width * 0.66f, unit, 3, rule, height * 0.062f)
+                titleLines(canvas, width * 0.1f, height * 0.36f, width * 0.5f, unit, 4, softRule, height * 0.07f)
+            }
+            COVER_STRIPES -> {
+                accent.color = 0xFF8C5A2B.toInt()
+                canvas.drawRect(0f, 0f, width * 0.045f, height, accent)
+                accentLine.color = 0xFF8C5A2B.toInt()
+                accentLine.alpha = 55
+                accentLine.strokeWidth = max(2f, unit / 220f)
+                val gap = unit * 0.055f
+                var i = -4
+                while (i < 12) {
+                    val x = width - i * gap
+                    canvas.drawLine(x, 0f, x - height * 0.5f, height * 0.5f, accentLine)
+                    i++
+                }
+                accentLine.alpha = 255
+                titleLines(canvas, width * 0.12f, height * 0.2f, width * 0.55f, unit, 3, rule, height * 0.062f)
+                titleLines(canvas, width * 0.12f, height * 0.62f, width * 0.76f, unit, 4, softRule, height * 0.07f)
+            }
+            COVER_DOTS -> {
+                val radius = max(0.7f, unit / 520f)
+                dotPaint.color = 0xFFA89C86.toInt()
+                var y = height * 0.08f
+                while (y < height * 0.9f) {
+                    var x = width * 0.08f
+                    while (x < width * 0.92f) {
+                        canvas.drawCircle(x, y, radius, dotPaint)
+                        x += unit * 0.06f
+                    }
+                    y += unit * 0.06f
+                }
+                dotPaint.color = 0xFFB9B2A0.toInt()
+                accent.color = 0xFF8C5A2B.toInt()
+                canvas.drawRect(0f, height * 0.88f, width, height, accent)
+                titleLines(canvas, width * 0.14f, height * 0.22f, width * 0.6f, unit, 3, rule, height * 0.062f)
+            }
             else -> Unit
+        }
+    }
+
+    /** Rows of rounded bars standing in for a written title, so a cover looks finished before it is used. */
+    private fun titleLines(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        width: Float,
+        unit: Float,
+        count: Int,
+        paint: Paint,
+        gap: Float = unit * 0.055f
+    ) {
+        val height = max(1.6f, unit / 190f)
+        val fill = paint.style == Paint.Style.STROKE
+        val bar = if (fill) rule else paint
+        for (i in 0 until count) {
+            val lineWidth = if (i == count - 1) width * 0.62f else width
+            val y = top + i * gap
+            if (fill) {
+                canvas.drawLine(left, y, left + lineWidth, y, bar)
+            } else {
+                canvas.drawRoundRect(left, y, left + lineWidth, y + height, height / 2f, height / 2f, bar)
+            }
         }
     }
 }

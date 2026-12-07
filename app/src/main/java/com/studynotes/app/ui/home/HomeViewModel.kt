@@ -43,6 +43,8 @@ data class HomeUiState(
 
 sealed interface HomeEvent {
     data class Imported(val title: String) : HomeEvent
+    data class NoteCreated(val title: String) : HomeEvent
+    data object NoteCreateFailed : HomeEvent
     data class ImportFailed(val reason: String?) : HomeEvent
     data object InvalidMove : HomeEvent
     data object NameRequired : HomeEvent
@@ -200,6 +202,16 @@ class HomeViewModel(
     }
 
     fun importPdf(uri: Uri) = importPdfs(listOf(uri))
+
+    /** Makes a note that starts as an empty study page or cover, with no PDF to import. */
+    fun createNote(title: String, template: String, landscape: Boolean) {
+        val target = currentFolderId.value
+        viewModelScope.launch {
+            repository.createNote(title, target, template, landscape)
+                .onSuccess { eventChannel.trySend(HomeEvent.NoteCreated(it.title)) }
+                .onFailure { eventChannel.trySend(HomeEvent.NoteCreateFailed) }
+        }
+    }
 
     fun renameDocument(id: Long, title: String) {
         if (title.isBlank()) {
