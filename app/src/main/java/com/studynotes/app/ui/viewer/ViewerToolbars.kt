@@ -78,11 +78,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -859,9 +862,9 @@ private fun MiniToggle(icon: ImageVector, description: String, selected: Boolean
 }
 
 /**
- * Color choices from a named palette. Tap to use a color; press and hold one to open the full
- * palette, where the picked color replaces that dot. A selected color that is not in the palette
- * shows up as an extra dot.
+ * Color choices from a named palette. Tap to use a color; press and hold one to open the colour
+ * panel right under that dot. The row is exactly the palette: a colour that is not in it is never
+ * added as an extra dot, so nothing on the bar moves while a colour changes.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -873,18 +876,18 @@ private fun ColorDots(
     onSelect: (Int) -> Unit
 ) {
     var editingIndex by remember { mutableStateOf<Int?>(null) }
+    val dotBounds = remember { mutableStateMapOf<Int, Rect>() }
     val selectedRgb = selectedArgb and 0xFFFFFF
     val paletteState = LocalPalettes.current
     val recentState = LocalRecentColors.current
     val palette = paletteState.values[paletteKey] ?: emptyList()
-    val inPalette = palette.any { (it and 0xFFFFFF) == selectedRgb }
-    val dots = if (inPalette) palette else palette + (selectedArgb or (0xFF shl 24))
     val keepAlpha = ((selectedArgb ushr 24) and 0xFF).let { if (it == 0) 255 else it }
-    dots.forEachIndexed { index, argb ->
+    palette.forEachIndexed { index, argb ->
         val selected = (argb and 0xFFFFFF) == selectedRgb
         Box(
             modifier = Modifier
                 .size(sz(26, 22))
+                .onGloballyPositioned { dotBounds[index] = it.boundsInWindow() }
                 .clip(CircleShape)
                 .background(Color(argb or (0xFF shl 24)))
                 .border(
@@ -900,21 +903,18 @@ private fun ColorDots(
                 )
         )
     }
-    // The slot for a colour that is not in the palette is always there, so the row never grows or
-    // shrinks while a colour changes and nothing on the bar moves.
-    if (inPalette) Spacer(Modifier.size(sz(26, 22)))
     editingIndex?.let { index ->
-        val baseRgb = dots.getOrNull(index)?.and(0xFFFFFF)
+        val baseRgb = palette.getOrNull(index)?.and(0xFFFFFF)
         ColorShadePopup(
-            base = dots.getOrNull(index) ?: selectedArgb,
+            base = palette.getOrNull(index) ?: selectedArgb,
             current = selectedArgb,
             opacity = opacity,
             highlighter = highlighter,
-            palette = recentState.colors,
+            anchor = dotBounds[index],
             onDismiss = { editingIndex = null },
             onPick = { argb ->
                 onSelect(argb)
-                if (baseRgb != null && (argb and 0xFFFFFF) != baseRgb && index < palette.size) {
+                if (baseRgb != null && (argb and 0xFFFFFF) != baseRgb) {
                     // A different color from the full palette replaces this dot.
                     paletteState.update(paletteKey, index, argb or (0xFF shl 24))
                 }

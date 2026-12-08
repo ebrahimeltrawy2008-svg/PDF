@@ -1,60 +1,84 @@
 package com.studynotes.app.ui.components
 
+import android.graphics.Bitmap
+import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import kotlin.random.Random
+import kotlin.math.max
 
-/** One grain speck: where it sits in the panel (0..1) and how big it is. */
-private class Speck(val x: Float, val y: Float, val radius: Float, val light: Boolean)
+/** The blur strength, in pixels, of what sits behind the glass. */
+private const val BLUR_RADIUS = 26f
 
-private val specks: List<Speck> = run {
-    val random = Random(20261207)
-    List(1100) {
-        Speck(
-            x = random.nextFloat(),
-            y = random.nextFloat(),
-            radius = 0.5f + random.nextFloat() * 1.3f,
-            light = random.nextBoolean()
-        )
-    }
-}
+/** Below Android 12 the backdrop is blurred by shrinking it and drawing it back large. */
+private const val FALLBACK_SHRINK = 14
 
 /**
- * A frosted glass panel: translucent surface, a fine grain over it so it reads as rough glass
- * rather than a flat translucent card, a soft light edge, and rounded corners.
+ * A frosted glass panel: what is behind it is really blurred, not only darkened.
  *
- * It is one plain composable with no dependency on where it is used, so the same panel can carry
- * the other popups later without changing any of them.
+ * The blur is done once, when the panel opens: [backdrop] is a picture of the screen taken at that
+ * moment, and it is drawn under the panel and blurred as a whole. Nothing is re-blurred while the
+ * panel is open, so moving a slider costs nothing. Android 12 and newer blurs it on the GPU;
+ * older versions shrink the picture and stretch it back, which is a close, cheap stand-in.
  */
 @Composable
 fun FrostedPanel(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(30.dp),
+    backdrop: Bitmap? = null,
+    backdropX: Int = 0,
+    backdropY: Int = 0,
+    shape: Shape = RoundedCornerShape(26.dp),
+    tint: Color = Color(0xC4161A20),
     shadowElevation: Dp = 20.dp,
     contentPadding: Dp = 14.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val base = if (dark) Color(0xFF1F1D1B) else Color(0xFFFFFDF9)
-    val grainLight = if (dark) Color.White else Color(0xFFFF7A59)
-    val grainDark = if (dark) Color.Black else Color(0xFF3B3630)
+    // Where this window sits on the screen, so the picture lines up with what is behind the panel.
+    val hostView = LocalView.current
+    val location = remember(hostView) {
+        val point = IntArray(2)
+        runCatching { hostView.rootView.getLocationOnScreen(point) }
+        point
+    }
+    val image = remember(backdrop) { backdrop?.asImageBitmap() }
+    val shown = remember(backdrop) {
+        when {
+            backdrop == null -> null
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> backdrop
+            else -> runCatching {
+                Bitmap.createScaledBitmap(
+                    backdrop,
+                    max(1, backdrop.width / FALLBACK_SHRINK),
+                    max(1, backdrop.height / FALLBACK_SHRINK),
+                    true
+                )
+            }.getOrDefault(backdrop)
+        }
+    }
+    val shownImage = remember(shown) { shown?.asImageBitmap() }
 
     Box(
         modifier = modifier
@@ -62,21 +86,35 @@ fun FrostedPanel(
                 elevation = shadowElevation,
                 shape = shape,
                 clip = false,
-                ambientColor = Color.Black.copy(alpha = 0.16f),
-                spotColor = Color.Black.copy(alpha = 0.20f)
+                ambientColor = Color.Black.copy(alpha = 0.2f),
+                spotColor = Color.Black.copy(alpha = 0.26f)
             )
             .clip(shape)
-            .background(base.copy(alpha = if (dark) 0.88f else 0.9f))
     ) {
-        Canvas(Modifier.matchParentSize()) {
-            specks.forEach { speck ->
-                drawCircle(
-                    color = (if (speck.light) grainLight else grainDark).copy(alpha = if (dark) 0.05f else 0.035f),
-                    radius = speck.radius,
-                    center = Offset(speck.x * size.width, speck.y * size.height)
+        if (image != null && shownImage != null) {
+            Canvas(
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            renderEffect = BlurEffect(BLUR_RADIUS, BLUR_RADIUS, TileMode.Clamp)
+                        }
+                    }
+            ) {
+                drawImage(
+                    image = shownImage,
+                    srcOffset = IntOffset.Zero,
+                    srcSize = IntSize(shownImage.width, shownImage.height),
+                    dstOffset = IntOffset(backdropX - location[0], backdropY - location[1]),
+                    dstSize = IntSize(image.width, image.height),
+                    filterQuality = FilterQuality.Low
                 )
             }
         }
+        // The glass itself: a dark sheet over the blurred picture.
+        Box(Modifier.matchParentSize().background(tint))
+        // The light catching the edge.
+        Box(Modifier.matchParentSize().border(1.dp, Color(0x33FFFFFF), shape))
         Column(modifier = Modifier.padding(contentPadding), content = content)
     }
 }

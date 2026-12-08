@@ -1,5 +1,6 @@
 package com.studynotes.app.ui.viewer
 
+import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -28,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,6 +53,9 @@ import androidx.core.graphics.ColorUtils
 import com.studynotes.app.R
 import com.studynotes.app.ui.components.FrostedPanel
 import kotlin.math.roundToInt
+
+/** Text on the dark glass. */
+private val PanelLabel = Color(0xFFAFB5BE)
 
 /** The seven stops of the hue bar, one every 60 degrees, wrapping back to red. */
 private val hueStops = listOf(0f, 60f, 120f, 180f, 240f, 300f, 360f).map { Color.hsv(it % 360f, 1f, 1f) }
@@ -209,7 +214,7 @@ private fun TabChip(label: String, selected: Boolean, modifier: Modifier = Modif
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
-            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+            color = if (selected) MaterialTheme.colorScheme.onPrimary else PanelLabel
         )
     }
 }
@@ -222,6 +227,9 @@ private fun TabChip(label: String, selected: Boolean, modifier: Modifier = Modif
 @Composable
 internal fun ColorPanel(
     palette: List<Int>,
+    backdrop: Bitmap? = null,
+    backdropX: Int = 0,
+    backdropY: Int = 0,
     current: Int,
     opacity: Boolean,
     highlighter: Boolean,
@@ -270,7 +278,14 @@ internal fun ColorPanel(
         emit()
     }
 
-    FrostedPanel(modifier = Modifier.width(296.dp), contentPadding = 12.dp) {
+    FrostedPanel(
+        modifier = Modifier.width(296.dp),
+        backdrop = backdrop,
+        backdropX = backdropX,
+        backdropY = backdropY,
+        tint = Color(0xC4161A20),
+        contentPadding = 12.dp
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(modifier = Modifier.weight(1f)) {
                 TabChip(stringResource(R.string.color_tab_swatches), !onSpectrum, Modifier.weight(1f)) {
@@ -284,7 +299,7 @@ internal fun ColorPanel(
                 Icon(
                     imageVector = Icons.Rounded.Colorize,
                     contentDescription = stringResource(R.string.color_eyedropper),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = PanelLabel,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -328,17 +343,24 @@ internal fun ColorPanel(
                         emit()
                     },
                     valueRange = minAlpha..maxAlpha,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    colors = SliderDefaults.colors(
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                        inactiveTrackColor = Color(0x33FFFFFF)
+                    )
                 )
                 Text(
                     text = (alpha * 100f).roundToInt().toString() + "%",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = PanelLabel
                 )
             } else {
                 Spacer(Modifier.weight(1f))
             }
-            TextButton(onClick = onDone) { Text(stringResource(R.string.done)) }
+            TextButton(onClick = onDone) {
+                Text(stringResource(R.string.done), color = Color(0xFFE8EBF0))
+            }
         }
     }
 }
