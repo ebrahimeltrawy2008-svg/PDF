@@ -39,7 +39,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -64,6 +63,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -79,6 +79,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.studynotes.app.ui.components.GlassAlertDialog
 import com.studynotes.app.R
 import com.studynotes.app.StudyNotesApp
 import com.studynotes.app.media.RecordingInfo
@@ -90,11 +91,14 @@ import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-private val BarBackground = Color(0xF2171A21)
-private val BarBorder = Color(0x26FFFFFF)
-private val BarText = Color(0xFFF1F3F7)
-private val BarTextDim = Color(0xFF9AA3B2)
-private val BarTrack = Color(0x33FFFFFF)
+private val BarBackground: Color @Composable get() = if (BarIsDark) Color(0xD9171A21) else Color(0xE6FFFFFF)
+private val BarBorder: Color @Composable get() = if (BarIsDark) Color(0x3DFFFFFF) else Color(0x66FFFFFF)
+/** The bar follows the app's theme: a light bar on the paper theme, a dark one in dark mode. */
+private val BarIsDark: Boolean @Composable get() = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+
+private val BarText: Color @Composable get() = if (BarIsDark) Color(0xFFF1F3F7) else Color(0xFF1F2328)
+private val BarTextDim: Color @Composable get() = if (BarIsDark) Color(0xFF9AA3B2) else Color(0xFF5A6068)
+private val BarTrack: Color @Composable get() = if (BarIsDark) Color(0x33FFFFFF) else Color(0x22000000)
 private val SKIP_STEP_MS = 10_000L
 private const val MIN_SPEED = 0.5f
 private const val MAX_SPEED = 3.0f
@@ -334,7 +338,7 @@ fun RecordingsDialog(
     var renaming by remember { mutableStateOf<RecordingInfo?>(null) }
     var deleting by remember { mutableStateOf<RecordingInfo?>(null) }
     deleting?.let { target ->
-        AlertDialog(
+        GlassAlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text(stringResource(R.string.recordings_delete_title)) },
             text = { Text(stringResource(R.string.recordings_delete_message, target.name)) },
@@ -359,7 +363,7 @@ fun RecordingsDialog(
             onDismiss = { renaming = null }
         )
     }
-    AlertDialog(
+    GlassAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.recordings_title)) },
         text = {
@@ -491,7 +495,7 @@ private fun formatAdded(millis: Long): String {
 @Composable
 private fun RenameDialog(initial: String, onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf(initial) }
-    AlertDialog(
+    GlassAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.recordings_rename_title)) },
         text = {

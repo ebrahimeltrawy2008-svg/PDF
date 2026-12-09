@@ -60,6 +60,10 @@ class InkRenderer {
     private val layerPaint = Paint().apply {
         xfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
     }
+    /** SCREEN layer for an inverse highlighter: it lightens what is under it. */
+    private val screenLayerPaint = Paint().apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+    }
     private val layoutCache = HashMap<String, StaticLayout>()
     private val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val textOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -199,14 +203,19 @@ class InkRenderer {
         var any = live != null
         if (!any) for (s in strokes) if (s.tool == PenType.HIGHLIGHTER) { any = true; break }
         if (!any) return
-        val groups = LinkedHashMap<Int, ArrayList<StrokeData>>()
-        for (s in strokes) if (s.tool == PenType.HIGHLIGHTER) groups.getOrPut(s.colorArgb) { ArrayList() }.add(s)
-        if (live != null) groups.getOrPut(live.colorArgb) { ArrayList() }.add(live)
-        for ((color, group) in groups) {
-            val saved = canvas.saveLayer(0f, 0f, pageW, pageH, layerPaint)
-            // Opaque backdrop so the multiply keeps the page: multiplying by white changes nothing.
-            canvas.drawColor(Color.WHITE)
-            val tint = highlightTint(color)
+        // The blend and the tint belong to the group: a normal highlight multiplies the page, an
+        // inverse one screens it, so the two can never share one layer.
+        val groups = LinkedHashMap<Long, ArrayList<StrokeData>>()
+        fun key(s: StrokeData) = (s.colorArgb.toLong() shl 1) or (if (s.highlighterInverse) 1L else 0L)
+        for (s in strokes) if (s.tool == PenType.HIGHLIGHTER) groups.getOrPut(key(s)) { ArrayList() }.add(s)
+        if (live != null) groups.getOrPut(key(live)) { ArrayList() }.add(live)
+        for ((k, group) in groups) {
+            val inverse = (k and 1L) == 1L
+            val color = group.first().colorArgb
+            val saved = canvas.saveLayer(0f, 0f, pageW, pageH, if (inverse) screenLayerPaint else layerPaint)
+            // An opaque backdrop the blend leaves alone: white under multiply, black under screen.
+            canvas.drawColor(if (inverse) Color.BLACK else Color.WHITE)
+            val tint = highlightTint(color, inverse)
             for (s in group) drawStroke(canvas, s, pageW, pageH, s !== live, tint)
             canvas.restoreToCount(saved)
         }
@@ -215,12 +224,13 @@ class InkRenderer {
     /**
      * The highlight color as an opaque tint. The highlight opacity is mixed into the color instead of
      * being applied to the layer, because a translucent layer would fade the page under the blend.
+     * An inverse highlight blends from black, so a fainter strength lightens less.
      */
-    private fun highlightTint(color: Int): Int {
+    private fun highlightTint(color: Int, inverse: Boolean = false): Int {
         val a = Color.alpha(color)
         val alpha = if (a >= 255) HIGHLIGHT_ALPHA else a.coerceAtLeast(16)
         val solid = color or (0xFF shl 24)
-        return ColorUtils.blendARGB(Color.WHITE, solid, alpha / 255f)
+        return ColorUtils.blendARGB(if (inverse) Color.BLACK else Color.WHITE, solid, alpha / 255f)
     }
 
     fun drawPens(canvas: Canvas, strokes: List<StrokeData>, pageW: Float, pageH: Float, neon: Boolean = false) {

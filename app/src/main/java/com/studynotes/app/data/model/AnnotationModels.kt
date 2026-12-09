@@ -24,7 +24,10 @@ data class StrokeData(
     val tool: PenType,
     val colorArgb: Int,
     val width: Float,
-    val points: List<StrokePoint>
+    val points: List<StrokePoint>,
+    /** Highlighter only: composite with SCREEN instead of MULTIPLY, so it lightens a dark page.
+     *  Kept per stroke, like the colour, so re-tuning the tool never restyles old highlights. */
+    val highlighterInverse: Boolean = false
 )
 
 /** Rectangle coordinates are normalized to the page (0..1). */
@@ -123,5 +126,13 @@ data class ToolState(
     /** A soft glow around the stroke. */
     val penNeon: Boolean = false,
     /** Multiplies the pen width, so the same slider covers fine and heavy writing. */
-    val penScale: Float = 1f
+    val penScale: Float = 1f,
+    /** Highlighter strength, 0.1 = a faint wash, 1 = the full marker. Folded into each new
+     *  stroke's colour, so changing it never restyles highlights already on the page. */
+    val highlighterIntensity: Float = 1f,
+    /** Highlighter: keep the band the same thickness on screen at any zoom instead of letting it
+     *  grow with the page. */
+    val highlighterZoomLock: Boolean = false,
+    /** Highlighter: lighten a dark page (SCREEN blend) instead of darkening a light one. */
+    val highlighterInverse: Boolean = false
 )

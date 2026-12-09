@@ -21,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -43,6 +42,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.studynotes.app.ui.components.GlassAlertDialog
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.runtime.mutableStateMapOf
+import com.studynotes.app.ui.components.FrostedPanel
+import com.studynotes.app.ui.components.GlassPopup
 import com.studynotes.app.R
 import com.studynotes.app.data.model.MAX_QUICK_SLOTS
 import com.studynotes.app.data.model.QuickSlot
@@ -66,7 +77,7 @@ fun QuickToolsBar(
     slots: List<QuickSlot>,
     toolState: ToolState,
     onSlotClick: (Int) -> Unit,
-    onSlotLongClick: (Int) -> Unit,
+    onSlotLongClick: (Int, Rect) -> Unit,
     onAddSlot: () -> Unit,
     onDrag: (Offset) -> Unit,
     onDragEnd: () -> Unit,
@@ -106,12 +117,14 @@ fun QuickToolsBar(
                     modifier = Modifier.size(20.dp)
                 )
             }
+            val slotBounds = remember { mutableStateMapOf<Int, Rect>() }
             slots.forEachIndexed { index, slot ->
                 val selected = toolState.matches(slot)
                 val colored = paletteKeyFor(slot.tool) != null
                 Box(
                     modifier = Modifier
                         .size(42.dp)
+                        .onGloballyPositioned { slotBounds[index] = it.boundsInWindow() }
                         .clip(CircleShape)
                         .background(
                             if (selected) MaterialTheme.colorScheme.primaryContainer
@@ -124,7 +137,7 @@ fun QuickToolsBar(
                         )
                         .combinedClickable(
                             onClick = { onSlotClick(index) },
-                            onLongClick = { onSlotLongClick(index) }
+                            onLongClick = { onSlotLongClick(index, slotBounds[index] ?: Rect.Zero) }
                         ),
                     contentAlignment = Alignment.Center
                 ) {
@@ -178,7 +191,8 @@ fun QuickSlotDialog(
     currentTool: QuickSlot,
     onDismiss: () -> Unit,
     onSave: (QuickSlot) -> Unit,
-    onDelete: (() -> Unit)? = null
+    onDelete: (() -> Unit)? = null,
+    anchor: Rect? = null
 ) {
     var tool by remember { mutableStateOf(slot.tool) }
     var color by remember { mutableIntStateOf(slot.colorArgb) }
@@ -213,12 +227,18 @@ fun QuickSlotDialog(
         onSave(QuickSlot(tool, color, size))
     }
 
-    AlertDialog(
-        onDismissRequest = saveAndClose,
-        title = { Text(stringResource(R.string.quick_customize)) },
-        text = {
+    // Beside the slot that was held down, not over the middle of the screen.
+    GlassPopup(anchor = anchor, onDismiss = saveAndClose) {
+        FrostedPanel(modifier = Modifier.width(340.dp), contentPadding = 16.dp) {
+            Text(
+                text = stringResource(R.string.quick_customize),
+                style = MaterialTheme.typography.titleSmall
+            )
+            Spacer(Modifier.height(10.dp))
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .heightIn(max = 430.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
@@ -325,13 +345,10 @@ fun QuickSlotDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-        },
-        confirmButton = {
-            // Nothing is saved while editing; only Save or closing the dialog outside saves.
-            TextButton(onClick = saveAndClose) { Text(stringResource(R.string.save)) }
-        },
-        dismissButton = {
-            Row {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
                 if (onDelete != null) {
                     TextButton(onClick = onDelete) {
                         Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
@@ -339,9 +356,11 @@ fun QuickSlotDialog(
                 }
                 TextButton(onClick = { onSave(currentTool) }) { Text(stringResource(R.string.quick_use_current)) }
                 TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+                // Nothing is saved while editing; only Save or closing the panel outside saves.
+                TextButton(onClick = saveAndClose) { Text(stringResource(R.string.save)) }
             }
         }
-    )
+    }
 }
 
 @Composable

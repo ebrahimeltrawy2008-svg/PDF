@@ -44,7 +44,7 @@ import kotlin.math.roundToInt
 
 /** A small row: the setting's name on the left, its value on the right. */
 @Composable
-private fun SettingLabel(name: String, value: String?, color: Color) {
+internal fun SettingLabel(name: String, value: String?, color: Color) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = name,
@@ -60,7 +60,7 @@ private fun SettingLabel(name: String, value: String?, color: Color) {
 
 /** A labelled slider, laid out like the settings rows in the reference panel. */
 @Composable
-private fun SettingSlider(
+internal fun SettingSlider(
     name: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
@@ -88,7 +88,7 @@ private fun SettingSlider(
 
 /** A labelled on/off row with the pill on the right. */
 @Composable
-private fun SettingSwitch(
+internal fun SettingSwitch(
     name: String,
     checked: Boolean,
     accent: Color,

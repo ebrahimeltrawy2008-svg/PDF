@@ -60,7 +60,6 @@ import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Texture
 import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -106,6 +105,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.studynotes.app.ui.components.GlassAlertDialog
 import com.studynotes.app.ui.components.GlassPopup
 import com.studynotes.app.R
 import com.studynotes.app.data.model.EraserMode
@@ -600,8 +600,9 @@ private fun ToolButtons(
 ) {
     val bounds = remember { mutableStateMapOf<ToolMode, Rect>() }
     var penAnchor by remember { mutableStateOf<Rect?>(null) }
+    var settingsMode by remember { mutableStateOf<ToolMode?>(null) }
     ToolMode.entries.forEach { mode ->
-        val hasSettings = mode == ToolMode.BALLPOINT || mode == ToolMode.FOUNTAIN
+        val hasSettings = mode == ToolMode.BALLPOINT || mode == ToolMode.FOUNTAIN || mode == ToolMode.HIGHLIGHTER
         ToolIconButton(
             icon = toolIcon(mode),
             description = stringResource(toolLabel(mode)),
@@ -610,6 +611,7 @@ private fun ToolButtons(
             onLongClick = if (hasSettings) {
                 {
                     onToolSelected(mode)
+                    settingsMode = mode
                     penAnchor = bounds[mode]
                 }
             } else null,
@@ -617,12 +619,13 @@ private fun ToolButtons(
         )
     }
     penAnchor?.let { anchor ->
-        GlassPopup(anchor = anchor, onDismiss = { penAnchor = null }) {
-            PenSettingsPanel(
-                toolState = toolState,
-                onToolUpdate = onToolUpdate,
-                onDismiss = { penAnchor = null }
-            )
+        val close = { penAnchor = null; settingsMode = null }
+        GlassPopup(anchor = anchor, onDismiss = close) {
+            if (settingsMode == ToolMode.HIGHLIGHTER) {
+                HighlighterPanel(toolState = toolState, onToolUpdate = onToolUpdate, onDismiss = close)
+            } else {
+                PenSettingsPanel(toolState = toolState, onToolUpdate = onToolUpdate, onDismiss = close)
+            }
         }
     }
 }
@@ -943,10 +946,13 @@ private fun ColorDots(
         )
     }
     editingIndex?.let { index ->
-        val baseRgb = palette.getOrNull(index)?.and(0xFFFFFF)
+        // The dot under the finger is what gets edited, not the colour the tool is using right now.
+        val dotArgb = palette.getOrNull(index) ?: selectedArgb
+        val baseRgb = dotArgb.and(0xFFFFFF)
         ColorShadePopup(
-            base = palette.getOrNull(index) ?: selectedArgb,
-            current = selectedArgb,
+            base = dotArgb,
+            current = (keepAlpha shl 24) or baseRgb,
+            original = dotArgb,
             opacity = opacity,
             highlighter = highlighter,
             anchor = dotBounds[index],
@@ -1060,7 +1066,7 @@ fun GoToPageDialog(
     val parsed = text.toIntOrNull()
     val valid = parsed != null && parsed in 1..pageCount
 
-    AlertDialog(
+    GlassAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.go_to_page)) },
         text = {
@@ -1119,7 +1125,7 @@ fun TextEditDialog(
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
-    AlertDialog(
+    GlassAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.text_box_title)) },
         text = {

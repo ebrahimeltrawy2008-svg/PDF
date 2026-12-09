@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +36,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.studynotes.app.ui.components.GlassAlertDialog
 import com.studynotes.app.R
 import com.studynotes.app.pdf.StudyPageTemplates
 
@@ -92,7 +92,7 @@ fun StudyPageDialog(
     title: Int = R.string.study_page_title
 ) {
     var landscape by remember { mutableStateOf(false) }
-    AlertDialog(
+    GlassAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(title)) },
         text = {
@@ -121,7 +121,7 @@ fun NewNoteDialog(
     var name by remember { mutableStateOf(defaultName) }
     var landscape by remember { mutableStateOf(false) }
     var style by remember { mutableStateOf(StudyPageTemplates.RULED) }
-    AlertDialog(
+    GlassAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.new_note_title)) },
         text = {

@@ -208,6 +208,7 @@ internal fun ColorShadePopup(
     onDismiss: () -> Unit,
     onPick: (Int) -> Unit,
     onDone: (Int) -> Unit = {},
+    original: Int = current,
     anchor: Rect? = null
 ) {
     var rgb by remember { mutableIntStateOf(current and 0xFFFFFF) }
@@ -224,7 +225,7 @@ internal fun ColorShadePopup(
     ) {
         ColorPanel(
             current = current,
-            opacity = opacity,
+            original = original,
             highlighter = highlighter,
             onPick = { argb ->
                 rgb = argb and 0xFFFFFF

@@ -209,6 +209,8 @@ fun PdfViewerScreen(
     var docView by remember { mutableStateOf<DocumentView?>(null) }
     // The eyedropper: armed from the colour panel, then the next tap on a page delivers its colour here.
     var eyedropperApply by remember { mutableStateOf<((Int) -> Unit)?>(null) }
+    // Where the quick-tool slot is, so its panel opens beside it instead of over the page.
+    var editingSlotBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     val eyedropperState = LocalEyedropper.current
     DisposableEffect(eyedropperState) {
         eyedropperState.start = { apply ->
@@ -836,7 +838,10 @@ fun PdfViewerScreen(
                     slots = quickSlots,
                     toolState = toolState,
                     onSlotClick = { index -> viewModel.updateTool { it.withSlot(quickSlots[index]) } },
-                    onSlotLongClick = { index -> editingSlot = index },
+                    onSlotLongClick = { index, bounds ->
+                        editingSlotBounds = bounds
+                        editingSlot = index
+                    },
                     onAddSlot = {
                         if (quickSlots.size < MAX_QUICK_SLOTS) {
                             val list = quickSlots + toolState.toSlot()
@@ -985,6 +990,7 @@ fun PdfViewerScreen(
                     viewModel.updateTool { it.withSlot(updated) }
                     editingSlot = null
                 },
+                anchor = editingSlotBounds,
                 onDelete = if (quickSlots.size > 1) {
                     {
                         val list = quickSlots.toMutableList()

@@ -820,11 +820,28 @@ class DocumentView @JvmOverloads constructor(
         return StrokeData(
             id = liveId,
             tool = tool,
-            colorArgb = if (highlighter) toolState.highlighterColorArgb else toolState.penColorArgb,
-            width = if (highlighter) toolState.highlighterWidth
+            colorArgb = if (highlighter) highlighterInk() else toolState.penColorArgb,
+            width = if (highlighter) highlighterBandWidth()
             else toolState.penWidth * toolState.penScale.coerceIn(0.4f, 3f),
-            points = if (highlighter && toolState.highlighterStraight) straightPoints() else livePoints
+            points = if (highlighter && toolState.highlighterStraight) straightPoints() else livePoints,
+            highlighterInverse = highlighter && toolState.highlighterInverse
         )
+    }
+
+    /**
+     * The highlighter's colour with its intensity folded into the alpha, so every stroke keeps the
+     * strength it was drawn at and changing the slider never restyles what is already on the page.
+     */
+    private fun highlighterInk(): Int {
+        val a = (toolState.highlighterIntensity.coerceIn(0.1f, 1f) * 255f).roundToInt().coerceIn(16, 255)
+        return (a shl 24) or (toolState.highlighterColorArgb and 0xFFFFFF)
+    }
+
+    /** The band's width in page units; with the zoom lock on it is divided by the zoom, so it keeps
+     *  the same thickness on screen however far the page is zoomed in. */
+    private fun highlighterBandWidth(): Float {
+        val w = toolState.highlighterWidth
+        return if (toolState.highlighterZoomLock) w / zoom.coerceAtLeast(0.1f) else w
     }
 
     /** First and last touch point only; nearly horizontal lines snap to perfectly horizontal. */

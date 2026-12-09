@@ -22,7 +22,7 @@ fun sizePresetKey(tool: ToolMode): String? = when (tool) {
 /** Size slider range for a tool, or null when the tool has no size. */
 fun sizeRangeFor(tool: ToolMode): ClosedFloatingPointRange<Float>? = when (tool) {
     ToolMode.BALLPOINT, ToolMode.FOUNTAIN -> 1f..24f
-    ToolMode.HIGHLIGHTER -> 4f..60f
+    ToolMode.HIGHLIGHTER -> 4f..120f
     ToolMode.ERASER -> 6f..160f
     ToolMode.TEXT -> 8f..120f
     else -> null

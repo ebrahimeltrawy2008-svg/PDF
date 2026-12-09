@@ -263,5 +263,13 @@
     <string name="pen_settings_opacity">الشفافية</string>
     <string name="pen_settings_neon">نيون</string>
     <string name="pen_settings_scale">المقياس</string>
+
+    <string name="highlighter_settings_title">الهايلايتر</string>
+    <string name="highlighter_settings_width">السُمك</string>
+    <string name="highlighter_settings_intensity">شدة التظليل</string>
+    <string name="highlighter_settings_straight">خط مستقيم</string>
+    <string name="highlighter_settings_inverse">معكوس (يفتّح الصفحات الغامقة)</string>
+    <string name="highlighter_settings_zoom_lock">حجم ثابت على الشاشة</string>
+    <string name="highlighter_settings_stabilization">التثبيت</string>
 </resources>
 

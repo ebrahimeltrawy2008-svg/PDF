@@ -62,7 +62,7 @@ fun FrostedPanel(
 ) {
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val shot = backdrop ?: LocalGlassBackdrop.current
-    val tint = if (dark) Color(0x9C1A1820) else Color(0xA8FFFFFF)
+    val tint = if (dark) Color(0x701A1820) else Color(0x7AFFFFFF)
     val rim = if (dark) Color(0x3DFFFFFF) else Color(0x66FFFFFF)
     val blurPx = with(LocalDensity.current) { BLUR.toPx() }
     val hostView = LocalView.current

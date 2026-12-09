@@ -22,7 +22,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.studynotes.app.ui.components.GlassAlertDialog
 import com.studynotes.app.R
 import com.studynotes.app.data.local.entity.BookmarkCategoryEntity
 
@@ -70,7 +70,7 @@ fun PageBookmarksDialog(
     var newColor by remember { mutableStateOf(BookmarkPalette.first()) }
     var deleting by remember { mutableStateOf<BookmarkCategoryEntity?>(null) }
 
-    AlertDialog(
+    GlassAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.bookmark_page_title, page + 1)) },
         text = {
@@ -167,7 +167,7 @@ fun PageBookmarksDialog(
 
     val target = deleting
     if (target != null) {
-        AlertDialog(
+        GlassAlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text(stringResource(R.string.bookmark_delete_category)) },
             text = { Text(stringResource(R.string.bookmark_delete_category_message, target.name)) },
@@ -195,7 +195,7 @@ fun BookmarksListDialog(
     onDismiss: () -> Unit
 ) {
     val used = categories.filter { category -> marks.values.any { it.contains(category.id) } }
-    AlertDialog(
+    GlassAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.bookmarks_title)) },
         text = {

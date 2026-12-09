@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -24,8 +25,6 @@ import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -192,7 +191,7 @@ private fun TabChip(
 @Composable
 internal fun ColorPanel(
     current: Int,
-    opacity: Boolean,
+    original: Int,
     highlighter: Boolean,
     onPick: (Int) -> Unit,
     onEyedropper: () -> Unit,
@@ -207,22 +206,13 @@ internal fun ColorPanel(
     var hue by remember { mutableFloatStateOf(startHsv[0]) }
     var saturation by remember { mutableFloatStateOf(startHsv[1]) }
     var brightness by remember { mutableFloatStateOf(startHsv[2]) }
-    val startAlpha = remember {
-        val a = ((current ushr 24) and 0xFF) / 255f
-        when {
-            a <= 0f -> 1f
-            highlighter && a >= 0.99f -> 0xB4 / 255f
-            else -> a
-        }
-    }
-    var alpha by remember { mutableFloatStateOf(startAlpha) }
+    // Transparency is set in the pen settings now, so a colour picked here keeps the tool's own
+    // alpha instead of carrying a second opacity control inside the palette.
+    val keepAlpha = ((current ushr 24) and 0xFF).let { if (it == 0) 255 else it }
     var onSpectrum by remember { mutableStateOf(false) }
-    val minAlpha = 0.1f
-    val maxAlpha = if (highlighter) 0.98f else 1f
 
     fun emit() {
-        val a = if (opacity) (alpha * 255f).roundToInt().coerceIn(1, 255) else 255
-        onPick((a shl 24) or rgb)
+        onPick((keepAlpha shl 24) or rgb)
     }
 
     fun takeRgb(argb: Int) {
@@ -281,36 +271,26 @@ internal fun ColorPanel(
         Spacer(Modifier.height(12.dp))
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
+            // Before and after side by side: the colour the dot had, and the colour it will get.
+            Row(
                 modifier = Modifier
-                    .size(width = 54.dp, height = 34.dp)
+                    .size(width = 66.dp, height = 34.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Color(rgb or (0xFF shl 24)))
-            )
-            if (opacity) {
-                Spacer(Modifier.width(10.dp))
-                Slider(
-                    value = alpha.coerceIn(minAlpha, maxAlpha),
-                    onValueChange = {
-                        alpha = it
-                        emit()
-                    },
-                    valueRange = minAlpha..maxAlpha,
-                    modifier = Modifier.weight(1f),
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                        inactiveTrackColor = if (dark) Color(0x33FFFFFF) else Color(0x33000000)
-                    )
+            ) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .background(Color((original and 0xFFFFFF) or (0xFF shl 24)))
                 )
-                Text(
-                    text = (alpha * 100f).roundToInt().toString() + "%",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = label
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .background(Color(rgb or (0xFF shl 24)))
                 )
-            } else {
-                Spacer(Modifier.weight(1f))
             }
+            Spacer(Modifier.weight(1f))
             TextButton(onClick = onDone) { Text(stringResource(R.string.done), color = strong) }
         }
     }

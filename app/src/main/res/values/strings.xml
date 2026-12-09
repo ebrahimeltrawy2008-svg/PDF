@@ -259,5 +259,13 @@
     <string name="pen_settings_opacity">Opacity</string>
     <string name="pen_settings_neon">Neon</string>
     <string name="pen_settings_scale">Scale</string>
+
+    <string name="highlighter_settings_title">Highlighter</string>
+    <string name="highlighter_settings_width">Width</string>
+    <string name="highlighter_settings_intensity">Intensity</string>
+    <string name="highlighter_settings_straight">Straight line</string>
+    <string name="highlighter_settings_inverse">Inverse (lightens dark pages)</string>
+    <string name="highlighter_settings_zoom_lock">Fixed size on screen</string>
+    <string name="highlighter_settings_stabilization">Stabilization</string>
 </resources>
 
