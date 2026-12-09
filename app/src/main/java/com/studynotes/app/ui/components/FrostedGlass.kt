@@ -10,6 +10,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.padding
@@ -35,6 +40,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 /** How strongly what is behind the panel is blurred. */
 private val BLUR = 30.dp
@@ -66,11 +72,10 @@ fun FrostedPanel(
     val rim = if (dark) Color(0x3DFFFFFF) else Color(0x66FFFFFF)
     val blurPx = with(LocalDensity.current) { BLUR.toPx() }
     val hostView = LocalView.current
-    val location = remember(hostView) {
-        val point = IntArray(2)
-        runCatching { hostView.rootView.getLocationOnScreen(point) }
-        point
-    }
+    // A glass panel usually lives in its own popup window, so the picture of the screen has to be
+    // placed relative to THIS window: where the panel sits inside it, plus where the window sits on
+    // the screen. Measuring the host root instead is what made the glass show the top of the page.
+    var panelInWindow by remember { mutableStateOf(Offset.Zero) }
     val bitmap = shot?.bitmap
     val effect = remember(blurPx, dark) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -101,6 +106,7 @@ fun FrostedPanel(
 
     Box(
         modifier = modifier
+            .onGloballyPositioned { panelInWindow = it.positionInWindow() }
             .shadow(
                 elevation = shadowElevation,
                 shape = shape,
@@ -116,11 +122,17 @@ fun FrostedPanel(
                     .matchParentSize()
                     .graphicsLayer { renderEffect = effect }
             ) {
+                // Read at draw time: the popup window only has its place on screen once it is shown.
+                val windowOnScreen = IntArray(2)
+                runCatching { hostView.getLocationOnScreen(windowOnScreen) }
                 drawImage(
                     image = image,
                     srcOffset = IntOffset.Zero,
                     srcSize = IntSize(image.width, image.height),
-                    dstOffset = IntOffset(shot.x - location[0], shot.y - location[1]),
+                    dstOffset = IntOffset(
+                        shot.x - (windowOnScreen[0] + panelInWindow.x.roundToInt()),
+                        shot.y - (windowOnScreen[1] + panelInWindow.y.roundToInt())
+                    ),
                     dstSize = IntSize(bitmap.width, bitmap.height),
                     filterQuality = FilterQuality.Low
                 )

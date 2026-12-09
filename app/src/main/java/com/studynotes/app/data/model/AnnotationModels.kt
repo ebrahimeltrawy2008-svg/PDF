@@ -27,7 +27,10 @@ data class StrokeData(
     val points: List<StrokePoint>,
     /** Highlighter only: composite with SCREEN instead of MULTIPLY, so it lightens a dark page.
      *  Kept per stroke, like the colour, so re-tuning the tool never restyles old highlights. */
-    val highlighterInverse: Boolean = false
+    val highlighterInverse: Boolean = false,
+    /** Neon: this stroke glows. Kept per stroke, so switching neon on or off never restyles the
+     *  strokes already on the page, and the glow reaches the exported PDF too. */
+    val neon: Boolean = false
 )
 
 /** Rectangle coordinates are normalized to the page (0..1). */

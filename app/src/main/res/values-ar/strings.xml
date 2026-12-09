@@ -271,5 +271,14 @@
     <string name="highlighter_settings_inverse">معكوس (يفتّح الصفحات الغامقة)</string>
     <string name="highlighter_settings_zoom_lock">حجم ثابت على الشاشة</string>
     <string name="highlighter_settings_stabilization">التثبيت</string>
+
+    <string name="quick_settings_pen">إعدادات القلم</string>
+    <string name="quick_settings_highlighter">إعدادات الهايلايتر</string>
+    <string name="quick_settings_eraser">إعدادات الممحاة</string>
+    <string name="quick_settings_tape">إعدادات الشريط</string>
+    <string name="quick_settings_text">إعدادات النص</string>
+    <string name="quick_settings_generic">إعدادات الأداة</string>
+    <string name="quick_settings_text_size">حجم النص</string>
+    <string name="quick_settings_none">مفيش إعدادات زيادة للأداة دي</string>
 </resources>
 

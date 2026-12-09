@@ -635,6 +635,7 @@ class DocumentView @JvmOverloads constructor(
                 invalidate()
             }
         }
+        ink.beginFrame()
         val now = SystemClock.uptimeMillis()
         frameDt = (now - lastFrameTime).coerceIn(0L, 64L)
         lastFrameTime = now
@@ -733,12 +734,12 @@ class DocumentView @JvmOverloads constructor(
         }
         ink.drawHighlighters(canvas, strokes, pageW, ph, liveHighlight)
         ink.drawTapes(canvas, tapes, pageW, ph, alphaOf)
-        ink.drawPens(canvas, strokes, pageW, ph, neon = toolState.penNeon)
+        ink.drawPens(canvas, strokes, pageW, ph)
         ink.drawTexts(canvas, texts, pageW, ph)
         if (toolState.mode == ToolMode.TEXT) ink.drawTextOutlines(canvas, texts, pageW, ph)
         if (mode == Mode.DRAW && drawPage == i) {
             if (activeTool == ToolMode.BALLPOINT || activeTool == ToolMode.FOUNTAIN) {
-                if (livePoints.isNotEmpty()) ink.drawLive(canvas, liveStroke(), pageW, ph, neon = toolState.penNeon)
+                if (livePoints.isNotEmpty()) ink.drawLive(canvas, liveStroke(), pageW, ph)
             } else if (activeTool == ToolMode.TAPE) {
                 liveTape?.let { ink.drawTapes(canvas, listOf(it), pageW, ph) { id -> if (dragTapeOrig != null) tapeAlpha(id) else 0.9f } }
             }
@@ -824,7 +825,8 @@ class DocumentView @JvmOverloads constructor(
             width = if (highlighter) highlighterBandWidth()
             else toolState.penWidth * toolState.penScale.coerceIn(0.4f, 3f),
             points = if (highlighter && toolState.highlighterStraight) straightPoints() else livePoints,
-            highlighterInverse = highlighter && toolState.highlighterInverse
+            highlighterInverse = highlighter && toolState.highlighterInverse,
+            neon = toolState.penNeon
         )
     }
 

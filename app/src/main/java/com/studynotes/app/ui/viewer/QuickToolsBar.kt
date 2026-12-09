@@ -19,6 +19,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Icon
@@ -189,6 +191,8 @@ fun QuickToolsBar(
 fun QuickSlotDialog(
     slot: QuickSlot,
     currentTool: QuickSlot,
+    toolState: ToolState,
+    onToolUpdate: ((ToolState) -> ToolState) -> Unit,
     onDismiss: () -> Unit,
     onSave: (QuickSlot) -> Unit,
     onDelete: (() -> Unit)? = null,
@@ -197,6 +201,7 @@ fun QuickSlotDialog(
     var tool by remember { mutableStateOf(slot.tool) }
     var color by remember { mutableIntStateOf(slot.colorArgb) }
     var size by remember { mutableFloatStateOf(slot.size) }
+    var settingsOpen by remember { mutableStateOf(false) }
     val paletteState = LocalPalettes.current
     val recentState = LocalRecentColors.current
 
@@ -227,9 +232,9 @@ fun QuickSlotDialog(
         onSave(QuickSlot(tool, color, size))
     }
 
-    // Beside the slot that was held down, not over the middle of the screen.
-    GlassPopup(anchor = anchor, onDismiss = saveAndClose) {
-        FrostedPanel(modifier = Modifier.width(340.dp), contentPadding = 16.dp) {
+    // Beside the bar, not over it, with a pointer aimed at the tool that was held down.
+    GlassPopup(anchor = anchor, beside = true, onDismiss = saveAndClose) {
+        FrostedPanel(modifier = Modifier.width(372.dp), contentPadding = 16.dp) {
             Text(
                 text = stringResource(R.string.quick_customize),
                 style = MaterialTheme.typography.titleSmall
@@ -237,7 +242,7 @@ fun QuickSlotDialog(
             Spacer(Modifier.height(10.dp))
             Column(
                 modifier = Modifier
-                    .heightIn(max = 430.dp)
+                    .heightIn(max = if (settingsOpen) 520.dp else 430.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -339,28 +344,67 @@ fun QuickSlotDialog(
                         valueRange = 0.1f..1f
                     )
                 }
+                // The tool's own settings, opened in place: no need to leave the quick tools to tune
+                // the pen or the highlighter, and every tool keeps its own set.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { settingsOpen = !settingsOpen }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(settingsLabel(tool)),
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = if (settingsOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (settingsOpen) {
+                    ToolSettingsSection(tool = tool, toolState = toolState, onToolUpdate = onToolUpdate)
+                }
                 Text(
                     text = stringResource(R.string.quick_customize_hint),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
+            // Two rows: the long labels get their own line, so nothing is wrapped or cut off.
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (onDelete != null) {
                     TextButton(onClick = onDelete) {
                         Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
                     }
                 }
+                Spacer(Modifier.weight(1f))
                 TextButton(onClick = { onSave(currentTool) }) { Text(stringResource(R.string.quick_use_current)) }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
                 TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
                 // Nothing is saved while editing; only Save or closing the panel outside saves.
                 TextButton(onClick = saveAndClose) { Text(stringResource(R.string.save)) }
             }
         }
     }
+}
+
+/** The settings row's label, named for the tool being edited. */
+private fun settingsLabel(tool: ToolMode): Int = when (tool) {
+    ToolMode.BALLPOINT, ToolMode.FOUNTAIN -> R.string.quick_settings_pen
+    ToolMode.HIGHLIGHTER -> R.string.quick_settings_highlighter
+    ToolMode.ERASER -> R.string.quick_settings_eraser
+    ToolMode.TAPE -> R.string.quick_settings_tape
+    ToolMode.TEXT -> R.string.quick_settings_text
+    else -> R.string.quick_settings_generic
 }
 
 @Composable

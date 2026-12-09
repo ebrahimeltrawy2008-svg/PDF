@@ -6,7 +6,22 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
@@ -39,6 +54,7 @@ val LocalGlassBackdrop = staticCompositionLocalOf<GlassBackdrop?> { null }
 fun GlassPopup(
     anchor: Rect?,
     gap: Dp = 6.dp,
+    beside: Boolean = false,
     onDismiss: () -> Unit,
     content: @Composable () -> Unit
 ) {
@@ -60,7 +76,7 @@ fun GlassPopup(
             }
         }.getOrNull()
     }
-    val placement = remember(anchor, gapPx, marginPx) {
+    val placement = remember(anchor, gapPx, marginPx, beside) {
         object : PopupPositionProvider {
             override fun calculatePosition(
                 anchorBounds: IntRect,
@@ -68,6 +84,21 @@ fun GlassPopup(
                 layoutDirection: LayoutDirection,
                 popupContentSize: IntSize
             ): IntOffset {
+                if (beside) {
+                    // Beside the anchor, never over it: the panel opens to its left when there is
+                    // room, otherwise to its right, and is centred on it vertically.
+                    val top = anchor?.top?.roundToInt() ?: marginPx
+                    val bottom = anchor?.bottom?.roundToInt() ?: marginPx
+                    val left = anchor?.left?.roundToInt() ?: marginPx
+                    val right = anchor?.right?.roundToInt() ?: marginPx
+                    val rawY = (top + bottom) / 2 - popupContentSize.height / 2
+                    val maxY = (windowSize.height - popupContentSize.height - marginPx).coerceAtLeast(marginPx)
+                    val y = rawY.coerceIn(marginPx, maxY)
+                    val maxX = (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(marginPx)
+                    val leftX = left - popupContentSize.width - gapPx
+                    val x = if (leftX >= marginPx) leftX else (right + gapPx).coerceAtMost(maxX)
+                    return IntOffset(x.coerceIn(marginPx, maxX), y)
+                }
                 // Centred on the dot that was held down: its exact centre, minus half the panel.
                 val centerX = anchor?.center?.x ?: (windowSize.width / 2f)
                 val rawX = (centerX - popupContentSize.width / 2f).roundToInt()
@@ -93,7 +124,55 @@ fun GlassPopup(
         onDismissRequest = onDismiss
     ) {
         CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
+            if (beside) BesideAnchor(anchor) { content() } else content()
+        }
+    }
+}
+
+/** The gap the pointer lives in, on the side of the panel that faces the anchor. */
+private val ARROW_SPACE = 11.dp
+
+/**
+ * Puts a pointer on the panel's edge, aimed at the anchor it was opened from, the way a chat app's
+ * reaction popup does. The triangle is placed from the panel's own place in the window and the
+ * anchor's centre, so it stays aimed at the right tool wherever that tool sits in the bar.
+ */
+@Composable
+private fun BesideAnchor(anchor: Rect?, content: @Composable () -> Unit) {
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val fill = if (dark) Color(0xFF23262E) else Color(0xFFFFFFFF)
+    val edge = if (dark) Color(0x3DFFFFFF) else Color(0x66FFFFFF)
+    var panel by remember { mutableStateOf(Rect.Zero) }
+    Box {
+        // The pointer lives in the gap beside the panel, so the panel is inset by that gap and the
+        // canvas covers the whole popup.
+        Box(
+            Modifier
+                .padding(horizontal = ARROW_SPACE)
+                .onGloballyPositioned { panel = Rect(it.positionInWindow(), it.size.toSize()) }
+        ) {
             content()
+        }
+        if (anchor != null) {
+            Canvas(Modifier.matchParentSize()) {
+                val arrowOnRight = panel.right < anchor.center.x
+                val inset = 14.dp.toPx()
+                val y = (anchor.center.y - panel.top).coerceIn(inset, (size.height - inset).coerceAtLeast(inset))
+                val s = 9.dp.toPx()
+                val path = Path()
+                if (arrowOnRight) {
+                    path.moveTo(size.width, y)
+                    path.lineTo(size.width - s, y - s * 0.75f)
+                    path.lineTo(size.width - s, y + s * 0.75f)
+                } else {
+                    path.moveTo(0f, y)
+                    path.lineTo(s, y - s * 0.75f)
+                    path.lineTo(s, y + s * 0.75f)
+                }
+                path.close()
+                drawPath(path, fill)
+                drawPath(path, edge, style = Stroke(width = 1.dp.toPx()))
+            }
         }
     }
 }

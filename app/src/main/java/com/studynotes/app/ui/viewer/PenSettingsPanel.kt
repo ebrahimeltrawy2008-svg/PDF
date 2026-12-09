@@ -25,6 +25,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,7 +33,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -132,6 +135,7 @@ internal fun PenSettingsPanel(
     val track = if (dark) Color(0x33FFFFFF) else Color(0x33000000)
     val accent = MaterialTheme.colorScheme.primary
     val penColor = Color(toolState.penColorArgb)
+    val ink = remember { com.studynotes.app.ink.InkRenderer() }
 
     FrostedPanel(modifier = Modifier.width(272.dp), contentPadding = 14.dp) {
         Text(
@@ -141,26 +145,36 @@ internal fun PenSettingsPanel(
         )
         Spacer(Modifier.height(8.dp))
 
-        // A live line in the chosen colour and width, so the settings can be judged before drawing.
+        // A live line in the chosen colour, width and neon, over paper on the left and a dark page
+        // on the right, so the ink can be judged in both before drawing.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(46.dp)
+                .height(58.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(if (dark) Color(0x22FFFFFF) else Color(0x14000000))
         ) {
-            Canvas(Modifier.fillMaxWidth().height(46.dp)) {
+            Canvas(Modifier.fillMaxWidth().height(58.dp)) {
+                val half = size.width / 2f
+                drawIntoCanvas { c ->
+                    val nc = c.nativeCanvas
+                    val paper = android.graphics.Paint().apply { color = 0xFFFFFFFF.toInt() }
+                    nc.drawRect(0f, 0f, half, size.height, paper)
+                    paper.color = 0xFF14161B.toInt()
+                    nc.drawRect(half, 0f, size.width, size.height, paper)
+                }
                 val mid = size.height / 2f
-                val path = Path()
+                val path = android.graphics.Path()
                 val steps = 60
                 for (i in 0..steps) {
                     val t = i / steps.toFloat()
                     val x = t * size.width
-                    val y = mid + sin(t * 6.283f) * size.height * 0.22f
+                    val y = mid + sin(t * 6.283f) * size.height * 0.2f
                     if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
                 }
-                val widthPx = toolState.penWidth * toolState.penScale.coerceIn(0.4f, 3f) * 1.6f
-                drawPath(path, penColor, style = Stroke(widthPx, cap = StrokeCap.Round))
+                val widthPx = toolState.penWidth * toolState.penScale.coerceIn(0.4f, 3f) * density * 0.9f
+                drawIntoCanvas { c ->
+                    ink.drawSampleStroke(c.nativeCanvas, path, widthPx, penColor.toArgb(), toolState.penNeon)
+                }
             }
         }
 

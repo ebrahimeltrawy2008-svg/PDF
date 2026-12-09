@@ -267,5 +267,14 @@
     <string name="highlighter_settings_inverse">Inverse (lightens dark pages)</string>
     <string name="highlighter_settings_zoom_lock">Fixed size on screen</string>
     <string name="highlighter_settings_stabilization">Stabilization</string>
+
+    <string name="quick_settings_pen">Pen settings</string>
+    <string name="quick_settings_highlighter">Highlighter settings</string>
+    <string name="quick_settings_eraser">Eraser settings</string>
+    <string name="quick_settings_tape">Tape settings</string>
+    <string name="quick_settings_text">Text settings</string>
+    <string name="quick_settings_generic">Tool settings</string>
+    <string name="quick_settings_text_size">Text size</string>
+    <string name="quick_settings_none">No extra settings for this tool</string>
 </resources>
 

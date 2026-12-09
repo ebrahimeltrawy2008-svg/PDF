@@ -981,6 +981,8 @@ fun PdfViewerScreen(
             QuickSlotDialog(
                 slot = quickSlots[index],
                 currentTool = toolState.toSlot(),
+                toolState = toolState,
+                onToolUpdate = { update -> viewModel.updateTool(update) },
                 onDismiss = { editingSlot = null },
                 onSave = { updated ->
                     val list = quickSlots.toMutableList()
