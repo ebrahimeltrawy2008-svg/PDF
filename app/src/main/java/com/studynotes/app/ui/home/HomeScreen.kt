@@ -579,6 +579,7 @@ private fun ThemeMenu(current: ThemeMode, onSelect: (ThemeMode) -> Unit) {
                     ThemeMode.SYSTEM -> stringResource(R.string.theme_system)
                     ThemeMode.LIGHT -> stringResource(R.string.theme_light)
                     ThemeMode.DARK -> stringResource(R.string.theme_dark)
+                    ThemeMode.OLED -> stringResource(R.string.theme_oled)
                 }
                 DropdownMenuItem(
                     text = { Text(label) },

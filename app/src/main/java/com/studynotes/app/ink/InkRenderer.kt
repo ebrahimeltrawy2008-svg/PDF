@@ -8,7 +8,9 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -95,8 +97,11 @@ class InkRenderer {
         xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
     }
     private val layoutCache = HashMap<String, StaticLayout>()
+    private val typefaces = HashMap<Int, Typeface>()
     private val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val textOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val textFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val textBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
     fun clearCache() {
         cache.clear()
@@ -117,18 +122,36 @@ class InkRenderer {
         pageH: Float,
         imageProvider: (ImageData, Int) -> Bitmap?
     ) {
-        drawImages(canvas, images, pageW, pageH, imageProvider)
+        drawImages(canvas, images, pageW, pageH, imageProvider, aboveInk = false)
         drawHighlighters(canvas, strokes, pageW, pageH)
         drawTapes(canvas, tapes, pageW, pageH) { 1f }
         drawPens(canvas, strokes, pageW, pageH)
+        drawImages(canvas, images, pageW, pageH, imageProvider, aboveInk = true)
         drawTexts(canvas, texts, pageW, pageH)
     }
 
-    fun imageBounds(img: ImageData, pageW: Float, pageH: Float, out: RectF) {
+    /** The whole picture's box on the page, crop ignored. */
+    fun imageFullRect(img: ImageData, pageW: Float, pageH: Float, out: RectF) {
         val left = img.x * pageW
         val top = img.y * pageH
         val w = img.width * pageW
         out.set(left, top, left + w, top + w * img.aspect)
+    }
+
+    /** What of the picture is actually shown: the whole box, less the trimmed edges. */
+    fun imageVisibleRect(img: ImageData, pageW: Float, pageH: Float, out: RectF) {
+        imageFullRect(img, pageW, pageH, out)
+        val w = out.width()
+        val h = out.height()
+        val l = out.left + w * img.cropLeft.coerceIn(0f, 0.9f)
+        val t = out.top + h * img.cropTop.coerceIn(0f, 0.9f)
+        val r = out.right - w * img.cropRight.coerceIn(0f, 0.9f)
+        val b = out.bottom - h * img.cropBottom.coerceIn(0f, 0.9f)
+        out.set(min(l, r - 1f), min(t, b - 1f), max(r, l + 1f), max(b, t + 1f))
+    }
+
+    fun imageBounds(img: ImageData, pageW: Float, pageH: Float, out: RectF) {
+        imageVisibleRect(img, pageW, pageH, out)
     }
 
     /** True when the page point ([px], [py], in page pixels) is inside the picture, turned as it is drawn, with [pad] to spare. */
@@ -154,19 +177,34 @@ class InkRenderer {
         images: List<ImageData>,
         pageW: Float,
         pageH: Float,
-        imageProvider: (ImageData, Int) -> Bitmap?
+        imageProvider: (ImageData, Int) -> Bitmap?,
+        aboveInk: Boolean = false
     ) {
         for (img in images) {
-            imageBounds(img, pageW, pageH, rect)
-            val bitmap = imageProvider(img, max(1, (img.width * pageW).toInt())) ?: continue
-            if (img.rotation != 0f) {
-                canvas.save()
-                canvas.rotate(img.rotation, rect.centerX(), rect.centerY())
-                canvas.drawBitmap(bitmap, null, rect, imagePaint)
-                canvas.restore()
-            } else {
-                canvas.drawBitmap(bitmap, null, rect, imagePaint)
+            if (img.aboveInk != aboveInk) continue
+            imageVisibleRect(img, pageW, pageH, rect)
+            val bitmap = imageProvider(img, max(1, rect.width().toInt())) ?: continue
+            // The crop is read straight from the file, so the original is never rewritten.
+            val src = Rect(
+                (bitmap.width * img.cropLeft.coerceIn(0f, 0.9f)).toInt(),
+                (bitmap.height * img.cropTop.coerceIn(0f, 0.9f)).toInt(),
+                (bitmap.width * (1f - img.cropRight.coerceIn(0f, 0.9f))).toInt(),
+                (bitmap.height * (1f - img.cropBottom.coerceIn(0f, 0.9f))).toInt()
+            )
+            if (src.width() < 1) src.right = src.left + 1
+            if (src.height() < 1) src.bottom = src.top + 1
+            canvas.save()
+            if (img.rotation != 0f) canvas.rotate(img.rotation, rect.centerX(), rect.centerY())
+            if (img.flipH || img.flipV) {
+                canvas.scale(
+                    if (img.flipH) -1f else 1f,
+                    if (img.flipV) -1f else 1f,
+                    rect.centerX(),
+                    rect.centerY()
+                )
             }
+            canvas.drawBitmap(bitmap, src, rect, imagePaint)
+            canvas.restore()
         }
     }
 
@@ -174,8 +212,23 @@ class InkRenderer {
         for (t in texts) {
             if (t.text.isEmpty()) continue
             val layout = layoutFor(t, pageW)
+            textBounds(t, pageW, pageH, rect)
             canvas.save()
-            canvas.translate(t.x * pageW, t.y * pageH)
+            if (t.rotation != 0f) canvas.rotate(t.rotation, rect.centerX(), rect.centerY())
+            val unit = pageW / 1000f
+            if (t.backgroundArgb != 0 || t.borderArgb != 0) {
+                val r = (t.cornerRadius * unit).coerceIn(0f, min(rect.width(), rect.height()) / 2f)
+                if (t.backgroundArgb != 0) {
+                    textFillPaint.color = t.backgroundArgb
+                    canvas.drawRoundRect(rect, r, r, textFillPaint)
+                }
+                if (t.borderArgb != 0) {
+                    textBorderPaint.color = t.borderArgb
+                    textBorderPaint.strokeWidth = max(unit, t.size * unit * 0.06f)
+                    canvas.drawRoundRect(rect, r, r, textBorderPaint)
+                }
+            }
+            canvas.translate(rect.left, rect.top)
             layout.draw(canvas)
             canvas.restore()
         }
@@ -191,7 +244,14 @@ class InkRenderer {
         for (t in texts) {
             textBounds(t, pageW, pageH, rect)
             rect.inset(-unit * 3f, -unit * 3f)
-            canvas.drawRect(rect, textOutlinePaint)
+            if (t.rotation == 0f) {
+                canvas.drawRect(rect, textOutlinePaint)
+            } else {
+                canvas.save()
+                canvas.rotate(t.rotation, rect.centerX(), rect.centerY())
+                canvas.drawRect(rect, textOutlinePaint)
+                canvas.restore()
+            }
         }
         textOutlinePaint.pathEffect = null
     }
@@ -205,20 +265,47 @@ class InkRenderer {
 
     private fun layoutFor(t: TextData, pageW: Float): StaticLayout {
         val widthPx = max(1, (t.width * pageW).toInt())
-        val key = "${t.id}|${t.text.hashCode()}|${t.size}|$widthPx|${t.colorArgb}"
+        val key = "${t.id}|${t.text.hashCode()}|${t.size}|$widthPx|${t.colorArgb}|${t.font}|${t.bold}|${t.italic}|${t.align}"
         layoutCache[key]?.let { return it }
         if (layoutCache.size > 400) layoutCache.clear()
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
         paint.textSize = max(4f, t.size * pageW / 1000f)
         paint.color = if (Color.alpha(t.colorArgb) == 0) t.colorArgb or (0xFF shl 24) else t.colorArgb
+        paint.typeface = typefaceFor(t)
         val text = t.text
+        val alignment = when (t.align) {
+            1 -> Layout.Alignment.ALIGN_CENTER
+            2 -> Layout.Alignment.ALIGN_OPPOSITE
+            else -> Layout.Alignment.ALIGN_NORMAL
+        }
         val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, widthPx)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setAlignment(alignment)
             .setLineSpacing(0f, 1.15f)
             .setIncludePad(false)
             .build()
         layoutCache[key] = layout
         return layout
+    }
+
+    /** The four families the box can use, each in its four weights, made once and reused. */
+    private fun typefaceFor(t: TextData): Typeface {
+        val family = when (t.font) {
+            1 -> "serif"
+            2 -> "monospace"
+            3 -> "cursive"
+            else -> "sans-serif"
+        }
+        val style = when {
+            t.bold && t.italic -> Typeface.BOLD_ITALIC
+            t.bold -> Typeface.BOLD
+            t.italic -> Typeface.ITALIC
+            else -> Typeface.NORMAL
+        }
+        val key = family.hashCode() * 4 + style
+        typefaces[key]?.let { return it }
+        val face = Typeface.create(family, style)
+        typefaces[key] = face
+        return face
     }
 
     /**

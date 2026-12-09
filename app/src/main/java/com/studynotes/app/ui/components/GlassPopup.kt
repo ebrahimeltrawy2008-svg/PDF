@@ -46,14 +46,15 @@ class GlassBackdrop(val bitmap: Bitmap, val x: Int, val y: Int)
 val LocalGlassBackdrop = staticCompositionLocalOf<GlassBackdrop?> { null }
 
 /** Which edge of a panel a chat-bubble tail grows out of. */
-enum class TailSide { Left, Right }
+enum class TailSide { Left, Right, Bottom }
 
 /**
  * A tail on the panel's own edge, aimed at the tool the panel belongs to. [centerY] is measured
- * from the panel's top, in pixels, so the tail follows the anchor down the bar.
+ * from the panel's top and [centerX] from its left, both in pixels, so the tail follows the anchor
+ * along the edge it grows from.
  */
 @Immutable
-class GlassTail(val side: TailSide, val centerY: Float)
+class GlassTail(val side: TailSide, val centerY: Float = 0f, val centerX: Float = 0f)
 
 val LocalGlassTail = staticCompositionLocalOf<GlassTail?> { null }
 
@@ -67,6 +68,12 @@ fun GlassPopup(
     anchor: Rect?,
     gap: Dp = 6.dp,
     beside: Boolean = false,
+    /** Opens above the anchor when there is room; used by a bar that hangs off a selection. */
+    above: Boolean = false,
+    /** Touches outside go to the page and the panel stays: for a bar that follows the selection. */
+    passThrough: Boolean = false,
+    /** Pins the tail to this edge of the panel instead of the side facing the anchor. */
+    tailSide: TailSide? = null,
     onDismiss: () -> Unit,
     content: @Composable () -> Unit
 ) {
@@ -88,7 +95,7 @@ fun GlassPopup(
             }
         }.getOrNull()
     }
-    val placement = remember(anchor, gapPx, marginPx, beside) {
+    val placement = remember(anchor, gapPx, marginPx, beside, above) {
         object : PopupPositionProvider {
             override fun calculatePosition(
                 anchorBounds: IntRect,
@@ -120,9 +127,15 @@ fun GlassPopup(
                 val top = anchor?.top?.roundToInt() ?: marginPx
                 val bottom = anchor?.bottom?.roundToInt() ?: marginPx
                 val below = bottom + gapPx
-                val above = top - popupContentSize.height - gapPx
-                val y = if (below + popupContentSize.height <= windowSize.height - marginPx) below
-                else above.coerceAtLeast(marginPx)
+                val aboveY = top - popupContentSize.height - gapPx
+                val fitsAbove = aboveY >= marginPx
+                val fitsBelow = below + popupContentSize.height <= windowSize.height - marginPx
+                val maxY = (windowSize.height - popupContentSize.height - marginPx).coerceAtLeast(marginPx)
+                val y = when {
+                    above && fitsAbove -> aboveY
+                    above -> (below).coerceAtMost(maxY)
+                    else -> if (fitsBelow) below else aboveY.coerceAtLeast(marginPx)
+                }
                 return IntOffset(x, y)
             }
         }
@@ -130,14 +143,52 @@ fun GlassPopup(
     Popup(
         popupPositionProvider = placement,
         properties = PopupProperties(
-            focusable = true,
-            dismissOnClickOutside = true,
-            dismissOnBackPress = true
+            focusable = !passThrough,
+            dismissOnClickOutside = !passThrough,
+            dismissOnBackPress = !passThrough
         ),
         onDismissRequest = onDismiss
     ) {
         CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
-            if (beside) BesideAnchor(anchor, hostView) { content() } else content()
+            when {
+                tailSide != null -> FixedTail(anchor, hostView, tailSide) { content() }
+                beside -> BesideAnchor(anchor, hostView) { content() }
+                else -> content()
+            }
+        }
+    }
+}
+
+/**
+ * Aims a tail on one named edge of the panel at the anchor: a bar that hangs above something gets a
+ * tail under its middle. Measured in the same screen space as [BesideAnchor].
+ */
+@Composable
+private fun FixedTail(
+    anchor: Rect?,
+    hostView: android.view.View,
+    side: TailSide,
+    content: @Composable () -> Unit
+) {
+    var tail by remember { mutableStateOf<GlassTail?>(null) }
+    val popupView = LocalView.current
+    CompositionLocalProvider(LocalGlassTail provides tail) {
+        Box(
+            Modifier.onGloballyPositioned { coords ->
+                if (anchor != null) {
+                    val hostOrigin = IntArray(2)
+                    runCatching { hostView.getLocationOnScreen(hostOrigin) }
+                    val popupOrigin = IntArray(2)
+                    runCatching { popupView.getLocationOnScreen(popupOrigin) }
+                    val place = coords.positionInWindow()
+                    val panelLeft = popupOrigin[0] - hostOrigin[0] + place.x
+                    val panelTop = popupOrigin[1] - hostOrigin[1] + place.y
+                    val next = GlassTail(side, anchor.center.y - panelTop, anchor.center.x - panelLeft)
+                    if (tail?.centerX != next.centerX || tail?.centerY != next.centerY) tail = next
+                }
+            }
+        ) {
+            content()
         }
     }
 }

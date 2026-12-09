@@ -38,6 +38,7 @@ fun DrawingCanvas(
     onImagePlacementRequested: (Int, Float, Float) -> Unit,
     onImageChanged: (Int, ImageData) -> Unit,
     onSelectionChanged: (Int, Int, String?) -> Unit,
+    onSelectionFrameChanged: () -> Unit = {},
     selectPage: Int,
     selectId: String?,
     selectNonce: Int,
@@ -65,6 +66,7 @@ fun DrawingCanvas(
     val imagePlacementCallback by rememberUpdatedState(onImagePlacementRequested)
     val imageChangedCallback by rememberUpdatedState(onImageChanged)
     val selectionCallback by rememberUpdatedState(onSelectionChanged)
+    val frameCallback by rememberUpdatedState(onSelectionFrameChanged)
     val twoFingerCallback by rememberUpdatedState(onTwoFingerTap)
     val colorSampledCallback by rememberUpdatedState(onColorSampled)
     val temporaryToolCallback by rememberUpdatedState(onTemporaryToolChanged)
@@ -92,6 +94,7 @@ fun DrawingCanvas(
             override fun onImagePlacementRequested(page: Int, x: Float, y: Float) = imagePlacementCallback(page, x, y)
             override fun onImageChanged(page: Int, image: ImageData) = imageChangedCallback(page, image)
             override fun onSelectionChanged(page: Int, kind: Int, id: String?) = selectionCallback(page, kind, id)
+            override fun onSelectionFrameChanged() = frameCallback()
             override fun onTapeTapped(tapeId: String) = tapTapeCallback(tapeId)
             override fun onTwoFingerTap() = twoFingerCallback()
             override fun onColorSampled(argb: Int) = colorSampledCallback(argb)

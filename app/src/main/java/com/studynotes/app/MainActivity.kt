@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.studynotes.app.data.model.defaultPalettes
 import com.studynotes.app.data.model.defaultSizePresets
@@ -107,6 +108,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) handleIncomingIntent(intent)
         setContent {
             val themeMode by app.settings.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
+            val accentArgb by app.settings.accentColor.collectAsStateWithLifecycle(initialValue = 0)
             val sizePresets by app.settings.sizePresets.collectAsStateWithLifecycle(initialValue = defaultSizePresets())
             val palettes by app.settings.paletteOverrides.collectAsStateWithLifecycle(initialValue = defaultPalettes())
             val recentColors by app.settings.recentColors.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -127,7 +129,10 @@ class MainActivity : ComponentActivity() {
                     scope.launch { app.settings.addRecentColor(argb) }
                 }
             }
-            StudyNotesTheme(themeMode = themeMode) {
+            StudyNotesTheme(
+                themeMode = themeMode,
+                accent = if (accentArgb == 0) null else Color(accentArgb)
+            ) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background

@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.google.gson.Gson
@@ -33,6 +34,7 @@ class SettingsRepository(context: Context) {
 
     private object Keys {
         val THEME = stringPreferencesKey("theme_mode")
+        val ACCENT = intPreferencesKey("accent_color")
         val VIEW = stringPreferencesKey("view_mode")
         val TOOLBAR_EDGE = stringPreferencesKey("toolbar_edge")
         val QUICK_SLOTS = stringPreferencesKey("quick_slots")
@@ -59,6 +61,21 @@ class SettingsRepository(context: Context) {
     val themeMode: Flow<ThemeMode> = data.map { prefs ->
         prefs[Keys.THEME]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM
     }.distinctUntilChanged()
+
+    /** The chosen colour preset as an ARGB value, 0 for the app's own look. */
+    val accentColor: Flow<Int> = data.map { prefs -> prefs[Keys.ACCENT] ?: 0 }.distinctUntilChanged()
+
+    suspend fun setAccentColor(argb: Int) {
+        store.edit { it[Keys.ACCENT] = argb }
+    }
+
+    /** Back to the app's own colours and to following the phone's light or dark setting. */
+    suspend fun resetAppearance() {
+        store.edit {
+            it.remove(Keys.ACCENT)
+            it[Keys.THEME] = ThemeMode.SYSTEM.name
+        }
+    }
 
     val viewMode: Flow<ViewMode> = data.map { prefs ->
         prefs[Keys.VIEW]?.let { runCatching { ViewMode.valueOf(it) }.getOrNull() } ?: ViewMode.GRID
@@ -302,7 +319,14 @@ private data class SavedToolSettings(
     val penStabilization: Float? = null,
     val penNeon: Boolean? = null,
     val penNeonStrength: Float? = null,
-    val penScale: Float? = null
+    val penScale: Float? = null,
+    val textFont: Int? = null,
+    val textBold: Boolean? = null,
+    val textItalic: Boolean? = null,
+    val textAlign: Int? = null,
+    val textBackgroundArgb: Int? = null,
+    val textBorderArgb: Int? = null,
+    val textCornerRadius: Float? = null
 ) {
     fun toToolState(): ToolState {
         val d = ToolState()
@@ -326,7 +350,14 @@ private data class SavedToolSettings(
             penStabilization = penStabilization ?: d.penStabilization,
             penNeon = penNeon ?: d.penNeon,
             penNeonStrength = penNeonStrength ?: d.penNeonStrength,
-            penScale = penScale ?: d.penScale
+            penScale = penScale ?: d.penScale,
+            textFont = textFont ?: d.textFont,
+            textBold = textBold ?: d.textBold,
+            textItalic = textItalic ?: d.textItalic,
+            textAlign = textAlign ?: d.textAlign,
+            textBackgroundArgb = textBackgroundArgb ?: d.textBackgroundArgb,
+            textBorderArgb = textBorderArgb ?: d.textBorderArgb,
+            textCornerRadius = textCornerRadius ?: d.textCornerRadius
         )
     }
 
@@ -351,7 +382,14 @@ private data class SavedToolSettings(
             penStabilization = s.penStabilization,
             penNeon = s.penNeon,
             penNeonStrength = s.penNeonStrength,
-            penScale = s.penScale
+            penScale = s.penScale,
+            textFont = s.textFont,
+            textBold = s.textBold,
+            textItalic = s.textItalic,
+            textAlign = s.textAlign,
+            textBackgroundArgb = s.textBackgroundArgb,
+            textBorderArgb = s.textBorderArgb,
+            textCornerRadius = s.textCornerRadius
         )
     }
 }

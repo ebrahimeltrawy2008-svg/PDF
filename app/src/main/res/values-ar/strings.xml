@@ -282,5 +282,67 @@
     <string name="quick_settings_none">مفيش إعدادات زيادة للأداة دي</string>
 
     <string name="pen_settings_neon_strength">قوة التوهج</string>
-</resources>
 
+    <!-- شريط التحديد العايم فوق الصورة أو مربع النص -->
+    <string name="sel_crop">قص</string>
+    <string name="sel_format">تنسيق</string>
+    <string name="sel_delete">حذف</string>
+    <string name="sel_cut">قص ونقل</string>
+    <string name="sel_copy">نسخ</string>
+    <string name="sel_duplicate">تكرار</string>
+    <string name="sel_arrange">ترتيب</string>
+    <string name="sel_more">أكتر</string>
+    <string name="sel_back">رجوع</string>
+    <string name="sel_paste">لصق</string>
+    <string name="sel_clear_clipboard">مسح</string>
+    <string name="sel_front">للمقدمة</string>
+    <string name="sel_forward">للأمام</string>
+    <string name="sel_backward">للخلف</string>
+    <string name="sel_send_back">لآخر الخلف</string>
+    <string name="sel_flip_h">انعكاس أفقي</string>
+    <string name="sel_flip_v">انعكاس رأسي</string>
+    <string name="sel_turn_90">تدوير ٩٠°</string>
+    <string name="sel_above_ink">فوق الحبر</string>
+    <string name="sel_below_ink">تحت الحبر</string>
+    <string name="sel_full_image">الصورة كاملة</string>
+    <string name="crop_done">تم</string>
+    <string name="crop_reset">الصورة كاملة</string>
+    <string name="crop_cancel">إلغاء</string>
+    <string name="crop_hint">اسحب الزوايا</string>
+    <string name="text_format_title">مربع النص</string>
+    <string name="text_format_font">الخط</string>
+    <string name="text_font_sans">عادي</string>
+    <string name="text_font_serif">مُسنّن</string>
+    <string name="text_font_mono">ثابت</string>
+    <string name="text_font_hand">يدوي</string>
+    <string name="text_format_bold">عريض</string>
+    <string name="text_format_italic">مائل</string>
+    <string name="text_align_left">محاذاة يسار</string>
+    <string name="text_align_center">في الوسط</string>
+    <string name="text_align_right">محاذاة يمين</string>
+    <string name="text_format_background">خلفية</string>
+    <string name="text_format_border">إطار</string>
+    <string name="text_format_corners">الزوايا</string>
+    <string name="text_corner_none">مربعة</string>
+    <string name="text_corner_soft">ناعمة</string>
+    <string name="text_corner_round">دائرية</string>
+    <string name="color_none">بدون</string>
+
+    <!-- المظهر -->
+    <string name="settings_ui_theme">واجهة التطبيق</string>
+    <string name="settings_colour_presets">مجموعة الألوان</string>
+    <string name="settings_reset_defaults">إرجاع الافتراضي</string>
+    <string name="theme_oled">OLED</string>
+    <string name="accent_rose">وردي</string>
+    <string name="accent_blue">أزرق</string>
+    <string name="accent_lime">ليموني</string>
+    <string name="accent_sky">سماوي</string>
+    <string name="accent_sand">رملي</string>
+    <string name="accent_orange">برتقالي</string>
+    <string name="accent_emerald">زمردي</string>
+    <string name="accent_olive">زيتوني</string>
+    <string name="accent_honey">عسلي</string>
+    <string name="accent_violet">بنفسجي</string>
+    <string name="accent_navy">بحري</string>
+    <string name="accent_copper">نحاسي</string>
+</resources>

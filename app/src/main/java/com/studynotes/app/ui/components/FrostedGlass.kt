@@ -92,6 +92,7 @@ fun FrostedPanel(
         corner = 26.dp,
         side = tail.side,
         centerY = tail.centerY,
+        centerX = tail.centerX,
         tailWidth = TAIL_WIDTH,
         tailHeight = TAIL_HEIGHT
     )
@@ -99,6 +100,7 @@ fun FrostedPanel(
     // would swap sides in an Arabic layout and push the content away from the middle.
     val tailPadLeft = if (tail?.side == TailSide.Left) TAIL_WIDTH else 0.dp
     val tailPadRight = if (tail?.side == TailSide.Right) TAIL_WIDTH else 0.dp
+    val tailPadBottom = if (tail?.side == TailSide.Bottom) TAIL_HEIGHT else 0.dp
     val tint = if (dark) Color(0x701A1820) else Color(0x7AFFFFFF)
     val rim = if (dark) Color(0x3DFFFFFF) else Color(0x66FFFFFF)
     val blurPx = with(LocalDensity.current) { BLUR.toPx() }
@@ -174,7 +176,7 @@ fun FrostedPanel(
         Column(
             modifier = Modifier
                 .padding(contentPadding)
-                .absolutePadding(left = tailPadLeft, right = tailPadRight),
+                .absolutePadding(left = tailPadLeft, right = tailPadRight, bottom = tailPadBottom),
             horizontalAlignment = horizontalAlignment,
             content = content
         )
@@ -191,6 +193,8 @@ class RoundedTailShape(
     private val side: TailSide,
     /** Where the tail's tip sits, measured from the panel's top in pixels. */
     private val centerY: Float,
+    /** The same along the bottom edge, measured from the panel's left in pixels. */
+    private val centerX: Float = 0f,
     private val tailWidth: Dp,
     private val tailHeight: Dp
 ) : Shape {
@@ -198,6 +202,20 @@ class RoundedTailShape(
         val r = with(density) { corner.toPx() }.coerceAtMost(minOf(size.width, size.height) / 2f)
         val tw = with(density) { tailWidth.toPx() }.coerceAtMost(size.width / 3f)
         val th = with(density) { tailHeight.toPx() }.coerceAtMost(size.height / 3f)
+        if (side == TailSide.Bottom) {
+            // A tail under the panel, aimed down at what the panel belongs to.
+            val half = tw / 2f
+            val bodyBottom = size.height - th
+            val body = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, bodyBottom, CornerRadius(r))) }
+            val cx = centerX.coerceIn(r + half, (size.width - r - half).coerceAtLeast(r + half))
+            val tailPath = Path().apply {
+                moveTo(cx - half, bodyBottom)
+                cubicTo(cx - half * 0.8f, bodyBottom + th * 0.55f, cx - half * 0.3f, bodyBottom + th * 0.95f, cx, size.height)
+                cubicTo(cx + half * 0.3f, bodyBottom + th * 0.95f, cx + half * 0.8f, bodyBottom + th * 0.55f, cx + half, bodyBottom)
+                close()
+            }
+            return Outline.Generic(Path().apply { op(body, tailPath, PathOperation.Union) })
+        }
         val half = th / 2f
         val bodyLeft = if (side == TailSide.Left) tw else 0f
         val bodyRight = if (side == TailSide.Right) size.width - tw else size.width

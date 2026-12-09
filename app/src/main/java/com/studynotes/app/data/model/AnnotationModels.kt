@@ -50,6 +50,9 @@ data class TapeData(
 /**
  * A text box. [x], [y] and [width] are normalized to the page; [size] is the font size in page units
  * where the full page width equals 1000 units.
+ *
+ * Every field added after the first release is a plain number or flag that reads as its default when
+ * an older saved box is loaded, so boxes drawn before a field existed keep their look.
  */
 data class TextData(
     val id: String = UUID.randomUUID().toString(),
@@ -58,12 +61,30 @@ data class TextData(
     val width: Float,
     val text: String,
     val colorArgb: Int,
-    val size: Float
+    val size: Float,
+    /** Clockwise turn in degrees around the box's center. Older saved boxes read as 0. */
+    val rotation: Float = 0f,
+    /** Fill behind the text; 0 means the page shows through. */
+    val backgroundArgb: Int = 0,
+    /** Frame colour; 0 means no frame. */
+    val borderArgb: Int = 0,
+    /** Corner radius in page units (the page width is 1000). 0 is a square box. */
+    val cornerRadius: Float = 0f,
+    /** 0 = left, 1 = center, 2 = right. */
+    val align: Int = 0,
+    /** 0 = sans, 1 = serif, 2 = mono, 3 = hand. */
+    val font: Int = 0,
+    val bold: Boolean = false,
+    val italic: Boolean = false
 )
 
 /**
  * A picture placed on a page. [path] is a private copy inside the app's storage. [x], [y] and [width] are
  * normalized to the page; [aspect] is image height divided by image width.
+ *
+ * [x], [y] and [width] always describe the whole picture, never the cropped part, and [aspect] is the
+ * whole picture's shape. The crop is a set of fractions trimmed off each edge, so the file on disk is
+ * never touched and the full picture can always be brought back.
  */
 data class ImageData(
     val id: String = UUID.randomUUID().toString(),
@@ -73,8 +94,19 @@ data class ImageData(
     val width: Float,
     val aspect: Float,
     /** Clockwise turn in degrees around the picture's center. Older saved pictures read as 0. */
-    val rotation: Float = 0f
-)
+    val rotation: Float = 0f,
+    /** Fractions of the whole picture trimmed off each edge, 0..1. 0 everywhere is the full picture. */
+    val cropLeft: Float = 0f,
+    val cropTop: Float = 0f,
+    val cropRight: Float = 0f,
+    val cropBottom: Float = 0f,
+    val flipH: Boolean = false,
+    val flipV: Boolean = false,
+    /** True draws the picture over the ink instead of under it. */
+    val aboveInk: Boolean = false
+) {
+    val cropped: Boolean get() = cropLeft > 0f || cropTop > 0f || cropRight > 0f || cropBottom > 0f
+}
 
 data class PageAnnotations(
     val strokes: List<StrokeData> = emptyList(),
@@ -142,5 +174,13 @@ data class ToolState(
     /** Highlighter: lighten a dark page (SCREEN blend) instead of darkening a light one. */
     val highlighterInverse: Boolean = false,
     /** How far a neon stroke's halo reaches and how bright it is, 0..1. */
-    val penNeonStrength: Float = 0.6f
+    val penNeonStrength: Float = 0.6f,
+    /** Style every new text box starts with; the text panel edits it too. */
+    val textFont: Int = 0,
+    val textBold: Boolean = false,
+    val textItalic: Boolean = false,
+    val textAlign: Int = 0,
+    val textBackgroundArgb: Int = 0,
+    val textBorderArgb: Int = 0,
+    val textCornerRadius: Float = 0f
 )

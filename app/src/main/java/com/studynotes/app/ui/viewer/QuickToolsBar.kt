@@ -238,16 +238,20 @@ fun QuickSlotDialog(
 
     // A share of the screen rather than a fixed width: on a narrow display a fixed 372dp leaves no
     // room beside the bar, and the panel reads as glued to the edge.
-    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
-    val panelWidth = minOf(372.dp, screenWidth * 0.72f)
+    val configuration = LocalConfiguration.current
+    val screenWidth = configuration.screenWidthDp.dp
+    val screenHeight = configuration.screenHeightDp.dp
+    val panelWidth = minOf(430.dp, screenWidth * 0.88f)
 
     // Beside the bar, not over it, with a pointer aimed at the tool that was held down.
     GlassPopup(anchor = anchor, gap = 5.dp, beside = true, onDismiss = saveAndClose) {
         FrostedPanel(
             modifier = Modifier
                 .width(panelWidth)
-                .heightIn(max = if (settingsOpen) 560.dp else 470.dp),
-            contentPadding = 16.dp,
+                // As tall as the screen allows beside the tool, so every option is on screen at
+                // once; the list only scrolls when the content is genuinely taller than that.
+                .heightIn(max = (screenHeight - 28.dp).coerceAtLeast(240.dp)),
+            contentPadding = 14.dp,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
@@ -256,7 +260,7 @@ fun QuickSlotDialog(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth()
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
             // Only the middle scrolls, and it takes just the height that is left. The panel therefore
             // always fits beside the tool, and the buttons under it stay at its bottom edge.
             Column(
@@ -264,7 +268,7 @@ fun QuickSlotDialog(
                     .fillMaxWidth()
                     .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(
@@ -296,26 +300,25 @@ fun QuickSlotDialog(
                     // the colour window, not here.
                     ColorPickBlock(
                         selectedRgb = draft.colorArgb and 0xFFFFFF,
-                        highlighter = draft.tool == ToolMode.HIGHLIGHTER
+                        highlighter = draft.tool == ToolMode.HIGHLIGHTER,
+                        compact = true
                     ) { argb ->
                         val keepAlpha = ((draft.colorArgb ushr 24) and 0xFF).let { if (it == 0) 255 else it }
                         draft = draft.copy(colorArgb = (keepAlpha shl 24) or (argb and 0xFFFFFF))
                     }
                 }
                 if (sizeRange != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = stringResource(R.string.width_label) + ": " +
-                                if (sizeRange.endInclusive <= 30f) String.format("%.1f", draft.size)
-                                else draft.size.roundToInt().toString(),
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Text(
+                            text = stringResource(R.string.width_label) + " " +
+                                if (sizeRange.endInclusive <= 30f) String.format("%.1f", draft.size)
+                                else draft.size.roundToInt().toString(),
+                            style = MaterialTheme.typography.labelLarge
+                        )
                         QuickStepperButton(minus = true) {
                             draft = draft.copy(size = (draft.size - 1f).coerceAtLeast(sizeRange.start))
                         }
@@ -334,12 +337,13 @@ fun QuickSlotDialog(
                 // same control is not repeated out here. Only the text tool keeps it here.
                 if (opacityTool && !hasToolSettings(draft.tool)) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(30.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xFFCFCFCF))
                         ) {
@@ -350,19 +354,19 @@ fun QuickSlotDialog(
                             )
                         }
                         Text(
-                            text = stringResource(R.string.opacity) + "  " + (alpha * 100f).roundToInt() + "%",
+                            text = stringResource(R.string.opacity) + " " + (alpha * 100f).roundToInt() + "%",
                             style = MaterialTheme.typography.labelLarge
                         )
+                        Slider(
+                            modifier = Modifier.weight(1f),
+                            value = alpha.coerceIn(0.1f, 1f),
+                            onValueChange = { a ->
+                                val bytes = (a * 255f).roundToInt().coerceIn(1, 255)
+                                draft = draft.copy(colorArgb = (bytes shl 24) or (draft.colorArgb and 0xFFFFFF))
+                            },
+                            valueRange = 0.1f..1f
+                        )
                     }
-                    Slider(
-                        modifier = Modifier.fillMaxWidth(),
-                        value = alpha.coerceIn(0.1f, 1f),
-                        onValueChange = { a ->
-                            val bytes = (a * 255f).roundToInt().coerceIn(1, 255)
-                            draft = draft.copy(colorArgb = (bytes shl 24) or (draft.colorArgb and 0xFFFFFF))
-                        },
-                        valueRange = 0.1f..1f
-                    )
                 }
                 // This slot's own settings, opened in place. They belong to the slot, not to the
                 // tool, so two pen slots can be set up differently.
@@ -402,25 +406,21 @@ fun QuickSlotDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-            Spacer(Modifier.height(8.dp))
-            // Cancel and Save first, then the two slot actions on the very last row, so nothing sits
-            // above the content.
+            Spacer(Modifier.height(4.dp))
+            // One row under the content: delete on one side, cancel and save on the other.
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-                // Nothing is saved while editing; only Save or closing the panel outside saves.
-                TextButton(onClick = saveAndClose) { Text(stringResource(R.string.save)) }
-            }
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (onDelete != null) {
                     TextButton(onClick = onDelete) {
                         Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = { onSave(currentTool) }) { Text(stringResource(R.string.quick_use_current)) }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+                // Nothing is saved while editing; only Save or closing the panel outside saves.
+                TextButton(onClick = saveAndClose) { Text(stringResource(R.string.save)) }
             }
         }
     }

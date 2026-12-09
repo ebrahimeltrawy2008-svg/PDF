@@ -37,6 +37,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -90,6 +93,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -124,7 +128,9 @@ import com.studynotes.app.data.model.ToolbarEdge
 import com.studynotes.app.pdf.PdfPageSource
 import com.studynotes.app.pdf.PdfSourceCache
 import com.studynotes.app.pdf.StudyPageTemplates
+import com.studynotes.app.ui.components.GlassPopup
 import com.studynotes.app.ui.components.GlassSurface
+import com.studynotes.app.ui.components.TailSide
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -140,6 +146,9 @@ private data class TextEditorState(
     val x: Float,
     val y: Float
 )
+
+/** The element the floating bar belongs to. */
+private data class SelectionRef(val page: Int, val kind: Int, val id: String)
 
 private var openViewers = 0
 
@@ -224,7 +233,14 @@ fun PdfViewerScreen(
     var selectPage by remember { mutableIntStateOf(-1) }
     var selectId by remember { mutableStateOf<String?>(null) }
     var selectNonce by remember { mutableIntStateOf(0) }
-    var selectedText by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    // What is selected on the page, so the floating bar can hang off it and act on it.
+    var selection by remember { mutableStateOf<SelectionRef?>(null) }
+    var selectionTick by remember { mutableIntStateOf(0) }
+    var docOrigin by remember { mutableStateOf(Offset.Zero) }
+    var cropping by remember { mutableStateOf(false) }
+    var clipImage by remember { mutableStateOf<ImageData?>(null) }
+    var clipText by remember { mutableStateOf<TextData?>(null) }
+    val selectedText = selection?.takeIf { it.kind == SelectionKind.TEXT }?.let { it.page to it.id }
     val quickSlots by settings.quickSlots.collectAsStateWithLifecycle(initialValue = defaultQuickSlots())
     var editingSlot by remember { mutableStateOf<Int?>(null) }
     var quickSize by remember { mutableStateOf(IntSize.Zero) }
@@ -389,7 +405,14 @@ fun PdfViewerScreen(
                         width = minOf(0.5f, 1f - x - 0.02f),
                         text = text,
                         colorArgb = toolState.textColorArgb,
-                        size = toolState.textSize
+                        size = toolState.textSize,
+                        font = toolState.textFont,
+                        bold = toolState.textBold,
+                        italic = toolState.textItalic,
+                        align = toolState.textAlign,
+                        backgroundArgb = toolState.textBackgroundArgb,
+                        borderArgb = toolState.textBorderArgb,
+                        cornerRadius = toolState.textCornerRadius
                     )
                     viewModel.addText(editor.page, box)
                     selectPage = editor.page
@@ -614,8 +637,10 @@ fun PdfViewerScreen(
                     viewModel.updateImage(page, image)
                 },
                 onSelectionChanged = { page, kind, id ->
-                    selectedText = if (kind == SelectionKind.TEXT && id != null) page to id else null
+                    selection = if (kind != SelectionKind.NONE && id != null) SelectionRef(page, kind, id) else null
+                    if (cropping && (kind == SelectionKind.NONE || id == null)) cropping = false
                 },
+                onSelectionFrameChanged = { selectionTick++ },
                 selectPage = selectPage,
                 selectId = selectId,
                 selectNonce = selectNonce,
@@ -631,8 +656,223 @@ fun PdfViewerScreen(
                 insetTop = insetTop,
                 insetRight = insetRight,
                 insetBottom = insetBottom,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onGloballyPositioned { docOrigin = it.positionInWindow() }
             )
+
+            // The bar that hangs over whatever is selected: crop and arrange for a picture,
+            // formatting for a text box. It follows the element and never takes the page's touches.
+            val chosen = selection
+            if (chosen != null && textEditor == null) {
+                @Suppress("UNUSED_VARIABLE") val followSelection = selectionTick + viewportTick
+                val frame = docView?.selectionFrame()
+                if (frame != null) {
+                    val anchor = Rect(
+                        docOrigin.x + frame[0],
+                        docOrigin.y + frame[1],
+                        docOrigin.x + frame[2],
+                        docOrigin.y + frame[3]
+                    )
+                    val text = pages[chosen.page]?.texts?.firstOrNull { it.id == chosen.id }
+                    val image = pages[chosen.page]?.images?.firstOrNull { it.id == chosen.id }
+                    GlassPopup(
+                        anchor = anchor,
+                        above = true,
+                        passThrough = true,
+                        tailSide = TailSide.Bottom,
+                        onDismiss = {}
+                    ) {
+                        SelectionBar(
+                            kind = chosen.kind,
+                            cropping = cropping,
+                            cropped = image?.cropped == true,
+                            aboveInk = image?.aboveInk == true,
+                            canPaste = clipImage != null || clipText != null,
+                            style = TextBoxStyle(
+                                font = text?.font ?: toolState.textFont,
+                                bold = text?.bold ?: toolState.textBold,
+                                italic = text?.italic ?: toolState.textItalic,
+                                align = text?.align ?: toolState.textAlign,
+                                backgroundArgb = text?.backgroundArgb ?: toolState.textBackgroundArgb,
+                                borderArgb = text?.borderArgb ?: toolState.textBorderArgb,
+                                cornerRadius = text?.cornerRadius ?: toolState.textCornerRadius
+                            ),
+                            onCrop = {
+                                cropping = true
+                                docView?.beginCrop(chosen.page, chosen.id)
+                            },
+                            onCropDone = {
+                                cropping = false
+                                docView?.applyCrop()
+                            },
+                            onCropReset = { docView?.resetCrop() },
+                            onCropCancel = {
+                                cropping = false
+                                docView?.cancelCrop()
+                            },
+                            onDelete = {
+                                if (chosen.kind == SelectionKind.TEXT) viewModel.removeText(chosen.page, chosen.id)
+                                else viewModel.removeImage(chosen.page, chosen.id)
+                                docView?.deselect()
+                            },
+                            onCut = {
+                                if (chosen.kind == SelectionKind.TEXT && text != null) clipText = text
+                                if (chosen.kind == SelectionKind.IMAGE && image != null) clipImage = image
+                                if (chosen.kind == SelectionKind.TEXT) viewModel.removeText(chosen.page, chosen.id)
+                                else viewModel.removeImage(chosen.page, chosen.id)
+                                docView?.deselect()
+                            },
+                            onCopy = {
+                                if (chosen.kind == SelectionKind.TEXT && text != null) clipText = text
+                                if (chosen.kind == SelectionKind.IMAGE && image != null) clipImage = image
+                            },
+                            onDuplicate = {
+                                if (text != null) {
+                                    val copy = text.copy(
+                                        id = java.util.UUID.randomUUID().toString(),
+                                        x = (text.x + 0.03f).coerceIn(0f, max(0f, 1f - text.width)),
+                                        y = (text.y + 0.02f).coerceIn(0f, 1f)
+                                    )
+                                    viewModel.addText(chosen.page, copy)
+                                    selectPage = chosen.page
+                                    selectId = copy.id
+                                    selectNonce++
+                                } else if (image != null) {
+                                    val copy = image.copy(
+                                        id = java.util.UUID.randomUUID().toString(),
+                                        x = (image.x + 0.03f).coerceIn(-0.5f, 1f),
+                                        y = (image.y + 0.02f).coerceIn(-0.2f, 1f)
+                                    )
+                                    viewModel.addImage(chosen.page, copy)
+                                    selectPage = chosen.page
+                                    selectId = copy.id
+                                    selectNonce++
+                                }
+                            },
+                            onPaste = {
+                                pasteElement(
+                                    viewModel = viewModel,
+                                    page = chosen.page,
+                                    image = clipImage,
+                                    text = clipText,
+                                    onPasted = { page, kind, id ->
+                                        selectPage = page
+                                        selectId = id
+                                        selectNonce++
+                                    }
+                                )
+                            },
+                            onArrange = { action ->
+                                if (chosen.kind == SelectionKind.TEXT) {
+                                    val list = pages[chosen.page]?.texts.orEmpty()
+                                    viewModel.setTexts(chosen.page, reorder(list, chosen.id, action) { it.id })
+                                } else {
+                                    val list = pages[chosen.page]?.images.orEmpty()
+                                    val moved = reorder(list, chosen.id, action) { it.id }
+                                    val atFront = moved.lastOrNull()?.id == chosen.id
+                                    val atBack = moved.firstOrNull()?.id == chosen.id
+                                    viewModel.setImages(
+                                        chosen.page,
+                                        moved.map {
+                                            when {
+                                                it.id != chosen.id -> it
+                                                action == 0 -> it.copy(aboveInk = true)
+                                                action == 3 -> it.copy(aboveInk = false)
+                                                action == 1 && atFront -> it.copy(aboveInk = true)
+                                                action == 2 && atBack -> it.copy(aboveInk = false)
+                                                else -> it
+                                            }
+                                        }
+                                    )
+                                }
+                                selectionTick++
+                            },
+                            onFlipH = { image?.let { viewModel.updateImage(chosen.page, it.copy(flipH = !it.flipH)) } },
+                            onFlipV = { image?.let { viewModel.updateImage(chosen.page, it.copy(flipV = !it.flipV)) } },
+                            onTurn90 = {
+                                image?.let {
+                                    viewModel.updateImage(
+                                        chosen.page,
+                                        it.copy(rotation = (it.rotation + 90f) % 360f)
+                                    )
+                                }
+                            },
+                            onLayer = { above ->
+                                image?.let { viewModel.updateImage(chosen.page, it.copy(aboveInk = above)) }
+                            },
+                            onFullImage = {
+                                image?.let {
+                                    viewModel.updateImage(
+                                        chosen.page,
+                                        it.copy(cropLeft = 0f, cropTop = 0f, cropRight = 0f, cropBottom = 0f)
+                                    )
+                                }
+                            },
+                            onStyle = { style ->
+                                viewModel.updateTool { tool ->
+                                    tool.copy(
+                                        textFont = style.font,
+                                        textBold = style.bold,
+                                        textItalic = style.italic,
+                                        textAlign = style.align,
+                                        textBackgroundArgb = style.backgroundArgb,
+                                        textBorderArgb = style.borderArgb,
+                                        textCornerRadius = style.cornerRadius
+                                    )
+                                }
+                                text?.let {
+                                    viewModel.updateText(
+                                        chosen.page,
+                                        it.copy(
+                                            font = style.font,
+                                            bold = style.bold,
+                                            italic = style.italic,
+                                            align = style.align,
+                                            backgroundArgb = style.backgroundArgb,
+                                            borderArgb = style.borderArgb,
+                                            cornerRadius = style.cornerRadius
+                                        )
+                                    )
+                                }
+                                selectionTick++
+                            }
+                        )
+                    }
+                }
+            }
+
+            // A cut or copied element stays within reach until it is pasted or cleared.
+            if (selection == null && (clipImage != null || clipText != null)) {
+                val chipAnchor = Rect(
+                    docOrigin.x + containerSize.width / 2f,
+                    docOrigin.y + insetTop.toFloat(),
+                    docOrigin.x + containerSize.width / 2f,
+                    docOrigin.y + insetTop.toFloat()
+                )
+                GlassPopup(anchor = chipAnchor, passThrough = true, onDismiss = {}) {
+                    PasteChip(
+                        onPaste = {
+                            pasteElement(
+                                viewModel = viewModel,
+                                page = activePage,
+                                image = clipImage,
+                                text = clipText,
+                                onPasted = { page, kind, id ->
+                                    selectPage = page
+                                    selectId = id
+                                    selectNonce++
+                                }
+                            )
+                        },
+                        onClear = {
+                            clipImage = null
+                            clipText = null
+                        }
+                    )
+                }
+            }
+
 
             val editor = textEditor
             if (editor != null) {
@@ -648,6 +888,12 @@ fun PdfViewerScreen(
                         frame = frame,
                         text = editText,
                         colorArgb = live?.colorArgb ?: toolState.textColorArgb,
+                        rotation = live?.rotation ?: 0f,
+                        font = live?.font ?: toolState.textFont,
+                        bold = live?.bold ?: toolState.textBold,
+                        italic = live?.italic ?: toolState.textItalic,
+                        align = live?.align ?: toolState.textAlign,
+                        backgroundArgb = live?.backgroundArgb ?: toolState.textBackgroundArgb,
                         onTextChange = { editText = it },
                         onDone = { commitInlineText() },
                         onDelete = editor.existing?.let { e ->
@@ -1195,6 +1441,12 @@ private fun InlineTextEditor(
     frame: FloatArray,
     text: String,
     colorArgb: Int,
+    rotation: Float = 0f,
+    font: Int = 0,
+    bold: Boolean = false,
+    italic: Boolean = false,
+    align: Int = 0,
+    backgroundArgb: Int = 0,
     onTextChange: (String) -> Unit,
     onDone: () -> Unit,
     onDelete: (() -> Unit)?
@@ -1209,10 +1461,18 @@ private fun InlineTextEditor(
     val fontSize = with(density) { frame[3].coerceAtLeast(6f).toSp() }
     val widthDp = with(density) { frame[2].coerceAtLeast(40f).toDp() }
     val blue = Color(0xFF2979FF)
+    val family = when (font) {
+        1 -> FontFamily.Serif
+        2 -> FontFamily.Monospace
+        3 -> FontFamily.Cursive
+        else -> FontFamily.SansSerif
+    }
     Column(
         Modifier
             .absoluteOffset { IntOffset(frame[0].roundToInt(), frame[1].roundToInt()) }
             .width(widthDp)
+            // Typing into a turned box happens in a turned editor, so the text lands where it looks.
+            .graphicsLayer { rotationZ = rotation }
     ) {
         BasicTextField(
             value = text,
@@ -1220,13 +1480,24 @@ private fun InlineTextEditor(
             textStyle = TextStyle(
                 color = Color(colorArgb or (0xFF shl 24)),
                 fontSize = fontSize,
-                lineHeight = fontSize * 1.15f
+                lineHeight = fontSize * 1.15f,
+                fontFamily = family,
+                fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+                fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
+                textAlign = when (align) {
+                    1 -> TextAlign.Center
+                    2 -> TextAlign.End
+                    else -> TextAlign.Start
+                }
             ),
             cursorBrush = SolidColor(blue),
             modifier = Modifier
                 .fillMaxWidth()
                 .border(1.5.dp, blue)
-                .background(Color.White.copy(alpha = 0.35f))
+                .background(
+                    if (backgroundArgb != 0) Color(backgroundArgb)
+                    else Color.White.copy(alpha = 0.35f)
+                )
                 .focusRequester(focusRequester)
         )
         Row(Modifier.padding(top = 4.dp)) {
@@ -1253,6 +1524,56 @@ private fun InlineTextEditor(
                     Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.delete), tint = Color.White)
                 }
             }
+        }
+    }
+}
+
+/**
+ * A copy of [id] moved by [action] (0 front, 1 forward, 2 backward, 3 back) in the list it belongs
+ * to. Order in the list is the order on the page, so this is the whole of arranging.
+ */
+private fun <T> reorder(list: List<T>, id: String, action: Int, idOf: (T) -> String): List<T> {
+    val index = list.indexOfFirst { idOf(it) == id }
+    if (index < 0) return list
+    val target = when (action) {
+        0 -> list.lastIndex
+        3 -> 0
+        1 -> (index + 1).coerceAtMost(list.lastIndex)
+        else -> (index - 1).coerceAtLeast(0)
+    }
+    if (target == index) return list
+    val mutable = list.toMutableList()
+    val item = mutable.removeAt(index)
+    mutable.add(target, item)
+    return mutable
+}
+
+/** Drops a cut or copied element onto [page], a little off where it came from, and reports its id. */
+private fun pasteElement(
+    viewModel: ViewerViewModel,
+    page: Int,
+    image: ImageData?,
+    text: TextData?,
+    onPasted: (Int, Int, String) -> Unit
+) {
+    when {
+        text != null -> {
+            val copy = text.copy(
+                id = java.util.UUID.randomUUID().toString(),
+                x = (text.x + 0.03f).coerceIn(0f, max(0f, 1f - text.width)),
+                y = (text.y + 0.02f).coerceIn(0f, 1f)
+            )
+            viewModel.addText(page, copy)
+            onPasted(page, SelectionKind.TEXT, copy.id)
+        }
+        image != null -> {
+            val copy = image.copy(
+                id = java.util.UUID.randomUUID().toString(),
+                x = (image.x + 0.03f).coerceIn(-0.5f, 1f),
+                y = (image.y + 0.02f).coerceIn(-0.2f, 1f)
+            )
+            viewModel.addImage(page, copy)
+            onPasted(page, SelectionKind.IMAGE, copy.id)
         }
     }
 }

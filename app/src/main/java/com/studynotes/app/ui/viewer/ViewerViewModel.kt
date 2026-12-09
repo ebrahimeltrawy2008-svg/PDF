@@ -274,6 +274,15 @@ class ViewerViewModel(
         }
     }
 
+    /** Replaces the page's pictures as a whole; used by duplicate, arrange and the ink layer. */
+    fun setImages(pageIndex: Int, images: List<ImageData>) {
+        edit(pageIndex) { s -> if (s.images == images) null else s.copy(images = images) }
+    }
+
+    fun setTexts(pageIndex: Int, texts: List<TextData>) {
+        edit(pageIndex) { s -> if (s.texts == texts) null else s.copy(texts = texts) }
+    }
+
     /** One undo step for the eraser: removes strokes/tapes/texts and inserts the surviving stroke pieces. */
     fun eraseElements(
         pageIndex: Int,

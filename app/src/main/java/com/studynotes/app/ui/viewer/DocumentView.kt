@@ -77,6 +77,9 @@ class DocumentView @JvmOverloads constructor(
         fun onImagePlacementRequested(page: Int, x: Float, y: Float)
         fun onImageChanged(page: Int, image: ImageData)
         fun onSelectionChanged(page: Int, kind: Int, id: String?)
+
+        /** The selection's box moved on screen (dragged, resized, turned or zoomed); the floating bar follows it. */
+        fun onSelectionFrameChanged() {}
         fun onTapeTapped(tapeId: String)
         fun onTwoFingerTap()
 
@@ -89,7 +92,7 @@ class DocumentView @JvmOverloads constructor(
 
     // ---------- Internal types ----------
 
-    private enum class Mode { NONE, DRAW, SCROLL, GESTURE, BUTTON, HANDLE }
+    private enum class Mode { NONE, DRAW, SCROLL, GESTURE, BUTTON, HANDLE, CROP }
     private enum class Kind { STYLUS, FINGER, PALM }
 
     private class DetailTile(
@@ -255,6 +258,18 @@ class DocumentView @JvmOverloads constructor(
     private val handleRadius = 7f * density
     private val handleTouch = 24f * density
     private val deleteRadius = 12f * density
+    private val fullRect = RectF()
+    private val cropScreen = RectF()
+    private val cropBand = RectF()
+
+    // Crop mode: the whole picture is on screen and the frame inside it is what stays.
+    private var cropPage = -1
+    private var cropId: String? = null
+    private val cropValues = FloatArray(4)
+    private val cropStart = FloatArray(4)
+    private var cropGrip = 0
+    private var cropTouchX = 0f
+    private var cropTouchY = 0f
     private val selectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
@@ -400,6 +415,8 @@ class DocumentView @JvmOverloads constructor(
         if (state.mode != ToolMode.TEXT && state.mode != ToolMode.IMAGE && selected != null) {
             post { clearSelection() }
         }
+        // Cropping only makes sense while the picture tool is the one in hand.
+        if (state.mode != ToolMode.IMAGE && cropPage >= 0) post { cancelCrop() }
         invalidate()
     }
 
@@ -648,6 +665,7 @@ class DocumentView @JvmOverloads constructor(
         for (i in first..last) drawPage(canvas, src, i)
         drawTapeButtons(canvas, first, last)
         drawSelection(canvas, first, last)
+        drawCropOverlay(canvas, first, last)
         canvas.restore()
         manageBaseJobs(src, first, last)
         reportVisiblePage()
@@ -726,7 +744,7 @@ class DocumentView @JvmOverloads constructor(
         canvas.clipRect(dst)
         canvas.translate(sx, sy)
         canvas.scale(zoom, zoom)
-        ink.drawImages(canvas, images, pageW, ph, imageProvider)
+        ink.drawImages(canvas, images, pageW, ph, imageProvider, aboveInk = false)
         val liveHighlight = if (mode == Mode.DRAW && drawPage == i && activeTool == ToolMode.HIGHLIGHTER && livePoints.isNotEmpty()) {
             liveStroke()
         } else {
@@ -735,6 +753,8 @@ class DocumentView @JvmOverloads constructor(
         ink.drawHighlighters(canvas, strokes, pageW, ph, liveHighlight)
         ink.drawTapes(canvas, tapes, pageW, ph, alphaOf)
         ink.drawPens(canvas, strokes, pageW, ph)
+        // Pictures set to sit over the ink are drawn after it and before the text boxes.
+        ink.drawImages(canvas, images, pageW, ph, imageProvider, aboveInk = true)
         ink.drawTexts(canvas, texts, pageW, ph)
         if (toolState.mode == ToolMode.TEXT) ink.drawTextOutlines(canvas, texts, pageW, ph)
         if (mode == Mode.DRAW && drawPage == i) {
@@ -1156,6 +1176,7 @@ class DocumentView @JvmOverloads constructor(
             rejected.add(id)
             return
         }
+        if (cropPage >= 0 && beginCropTouch(event)) return
         if (eyedropperMode) {
             val sampled = colorAt(event.getX(0), event.getY(0))
             eyedropperMode = false
@@ -1215,6 +1236,7 @@ class DocumentView @JvmOverloads constructor(
             Mode.GESTURE -> if (kind == Kind.FINGER) computeGesture(event, -1).also { if (it) setGestureBaseline() } else rejected.add(id)
             Mode.BUTTON -> rejected.add(id)
             Mode.HANDLE -> rejected.add(id)
+            Mode.CROP -> rejected.add(id)
         }
     }
 
@@ -1256,6 +1278,7 @@ class DocumentView @JvmOverloads constructor(
                 if (idx >= 0 && hypot(event.getX(idx) - downX, event.getY(idx) - downY) > touchSlop) moved = true
             }
             Mode.HANDLE -> onHandleMove(event)
+            Mode.CROP -> onCropMove(event)
             Mode.NONE -> Unit
         }
     }
@@ -1287,6 +1310,7 @@ class DocumentView @JvmOverloads constructor(
             }
             Mode.BUTTON -> if (id == activePointerId) mode = Mode.NONE
             Mode.HANDLE -> if (id == activePointerId) finishHandle(false)
+            Mode.CROP -> if (id == activePointerId) mode = Mode.NONE
             Mode.NONE -> Unit
         }
     }
@@ -1295,6 +1319,10 @@ class DocumentView @JvmOverloads constructor(
         when (mode) {
             Mode.DRAW -> finishDrawing(!cancelled)
             Mode.HANDLE -> finishHandle(!cancelled)
+            Mode.CROP -> {
+                cropGrip = 0
+                listener?.onSelectionFrameChanged()
+            }
             Mode.BUTTON -> {
                 val id = buttonTapeId
                 if (!cancelled && !moved && id != null) listener?.onTapeTapped(id)
@@ -1675,29 +1703,14 @@ class DocumentView @JvmOverloads constructor(
         }
         val nx = px / pageW
         val ny = py / ph
+        // Tapes are ink you can cover text with, so the eraser lifts them too. Pictures and text
+        // boxes are left alone: they are removed from the selection bar, never by the eraser.
         val tapeIterator = session.tapeWork.listIterator()
         while (tapeIterator.hasNext()) {
             val tape = tapeIterator.next()
             if (nx in tape.left..tape.right && ny in tape.top..tape.bottom) {
                 tapeIterator.remove()
                 session.removedTapeIds.add(tape.id)
-            }
-        }
-        val textIterator = session.textWork.listIterator()
-        while (textIterator.hasNext()) {
-            val text = textIterator.next()
-            ink.textBounds(text, pageW, ph, textRect)
-            if (px >= textRect.left && px <= textRect.right && py >= textRect.top && py <= textRect.bottom) {
-                textIterator.remove()
-                session.removedTextIds.add(text.id)
-            }
-        }
-        val imageIterator = session.imageWork.listIterator()
-        while (imageIterator.hasNext()) {
-            val image = imageIterator.next()
-            if (ink.imageContains(image, pageW, ph, px, py, 0f)) {
-                imageIterator.remove()
-                session.removedImageIds.add(image.id)
             }
         }
     }
@@ -1863,8 +1876,15 @@ class DocumentView @JvmOverloads constructor(
     }
 
     private fun select(page: Int, kind: Int, id: String) {
+        if (cropPage >= 0 && (cropPage != page || cropId != id)) {
+            cropPage = -1
+            cropId = null
+            cropGrip = 0
+            liveImage = null
+        }
         selected = Selected(page, kind, id)
         listener?.onSelectionChanged(page, kind, id)
+        listener?.onSelectionFrameChanged()
         invalidate()
     }
 
@@ -1872,6 +1892,7 @@ class DocumentView @JvmOverloads constructor(
         if (selected == null) return
         selected = null
         listener?.onSelectionChanged(-1, SelectionKind.NONE, null)
+        listener?.onSelectionFrameChanged()
         invalidate()
     }
 
@@ -1933,11 +1954,7 @@ class DocumentView @JvmOverloads constructor(
         val t = sy + selRect.top * zoom
         val r = sx + selRect.right * zoom
         val b = sy + selRect.bottom * zoom
-        val rotation = if (sel.kind == SelectionKind.IMAGE) {
-            imagesForDraw(sel.page, pages[sel.page]).firstOrNull { it.id == sel.id }?.rotation ?: 0f
-        } else {
-            0f
-        }
+        val rotation = rotationOf(sel)
         if (rotation == 0f) {
             selCenters[0] = l
             selCenters[1] = t
@@ -1976,14 +1993,25 @@ class DocumentView @JvmOverloads constructor(
         return true
     }
 
+    /** How far the selected element is turned, in degrees. */
+    private fun rotationOf(sel: Selected): Float {
+        val state = pages[sel.page]
+        return when (sel.kind) {
+            SelectionKind.TEXT -> textsForDraw(sel.page, state).firstOrNull { it.id == sel.id }?.rotation ?: 0f
+            SelectionKind.IMAGE -> imagesForDraw(sel.page, state).firstOrNull { it.id == sel.id }?.rotation ?: 0f
+            else -> 0f
+        }
+    }
+
     private fun selectionHandleAt(x: Float, y: Float): Int {
         val sel = selected ?: return 0
+        if (cropPage >= 0) return 0
         if (toolState.mode != ToolMode.TEXT && toolState.mode != ToolMode.IMAGE) return 0
         if (sel.id == hiddenTextId) return 0
         if (pageW <= 0f || !computeSelectionCenters(sel)) return 0
         var best = 0
         var bestDistance = handleTouch
-        val count = if (sel.kind == SelectionKind.IMAGE) 6 else 5
+        val count = 6
         for (k in 0 until count) {
             val d = hypot(x - selCenters[k * 2], y - selCenters[k * 2 + 1])
             if (d <= bestDistance) {
@@ -1996,6 +2024,7 @@ class DocumentView @JvmOverloads constructor(
 
     private fun drawSelection(canvas: Canvas, first: Int, last: Int) {
         val sel = selected ?: return
+        if (cropPage >= 0) return
         if (sel.page < first || sel.page > last) return
         if (toolState.mode != ToolMode.TEXT && toolState.mode != ToolMode.IMAGE) return
         if (sel.id == hiddenTextId) return
@@ -2033,8 +2062,8 @@ class DocumentView @JvmOverloads constructor(
         canvas.drawLine(dx - c, dy + c, dx + c, dy - c, selectionPaint)
         selectionPaint.color = blue
 
-        if (sel.kind == SelectionKind.IMAGE) {
-            // Turn handle: drag it around the picture, or tap it for a quarter turn.
+        // Turn handle: drag it around the element, or tap it for a quarter turn.
+        if (sel.kind == SelectionKind.IMAGE || sel.kind == SelectionKind.TEXT) {
             val rx = selCenters[10]
             val ry = selCenters[11]
             selectionFill.color = 0xFFFFFFFF.toInt()
@@ -2082,16 +2111,22 @@ class DocumentView @JvmOverloads constructor(
         invalidate()
     }
 
-    /** Corner drag = uniform scale around the opposite corner (text also scales its font size). */
+    /** Drag the turn handle: the element turns with the finger, snapping to the nearest 15°. */
     private fun applyHandleRotate(px: Float, py: Float) {
-        val image0 = handleOrigImage ?: return
         val r = handleRect
-        // The handle sits to the right of the picture, so pointing right means no turn.
+        // The handle sits to the right of the element, so pointing right means no turn.
         var angle = Math.toDegrees(kotlin.math.atan2((py - r.centerY()).toDouble(), (px - r.centerX()).toDouble())).toFloat()
-        // Close to a quarter turn it snaps, so a picture is easy to set straight.
-        val nearest = (angle / 90f).roundToInt() * 90f
-        if (abs(angle - nearest) < 4f) angle = nearest
-        liveImage = image0.copy(rotation = normalizeDegrees(angle))
+        // Close to a round angle it snaps, so a box or a picture is easy to set straight.
+        val nearest = (angle / 15f).roundToInt() * 15f
+        if (abs(angle - nearest) < 3f) angle = nearest
+        val turned = normalizeDegrees(angle)
+        val text0 = handleOrigText
+        if (text0 != null) {
+            liveText = text0.copy(rotation = turned)
+            return
+        }
+        val image0 = handleOrigImage ?: return
+        liveImage = image0.copy(rotation = turned)
     }
 
     private fun normalizeDegrees(value: Float): Float {
@@ -2100,15 +2135,29 @@ class DocumentView @JvmOverloads constructor(
         return v
     }
 
+    /** Corner drag = uniform scale around the opposite corner (text also scales its font size). */
     private fun applyHandleResize(sel: Selected, px: Float, py: Float) {
         val r = handleRect
-        val width0 = max(1f, r.width())
         val ph = pageHeights[sel.page]
         val anchorOnRight = handleKind == 1 || handleKind == 3
         val anchorOnBottom = handleKind == 1 || handleKind == 2
         val anchorX = if (anchorOnRight) r.right else r.left
         val anchorY = if (anchorOnBottom) r.bottom else r.top
-        val rawScale = abs(px - anchorX) / width0
+        val rotation = handleOrigText?.rotation ?: handleOrigImage?.rotation ?: 0f
+        // A turned element is resized along its own edges: the finger is brought into the element's
+        // own frame first, so the opposite corner stays put instead of sliding away.
+        var lx = px
+        var ly = py
+        if (rotation != 0f) {
+            val rad = Math.toRadians(-rotation.toDouble())
+            val cs = kotlin.math.cos(rad).toFloat()
+            val sn = kotlin.math.sin(rad).toFloat()
+            val dx = px - r.centerX()
+            val dy = py - r.centerY()
+            lx = r.centerX() + dx * cs - dy * sn
+            ly = r.centerY() + dx * sn + dy * cs
+        }
+        val rawScale = abs(lx - anchorX) / max(1f, r.width())
 
         val text0 = handleOrigText
         val image0 = handleOrigImage
@@ -2127,33 +2176,24 @@ class DocumentView @JvmOverloads constructor(
                 size = text0.size * scale
             )
         } else if (sel.kind == SelectionKind.IMAGE && image0 != null) {
-            // Works for a turned picture too: scale around the opposite corner, measured on screen.
-            val cx = r.centerX()
-            val cy = r.centerY()
-            val rad = Math.toRadians(image0.rotation.toDouble())
-            val cs = kotlin.math.cos(rad).toFloat()
-            val sn = kotlin.math.sin(rad).toFloat()
-            fun turnedX(x: Float, y: Float) = cx + (x - cx) * cs - (y - cy) * sn
-            fun turnedY(x: Float, y: Float) = cy + (x - cx) * sn + (y - cy) * cs
-            val anchorCornerX = if (anchorOnRight) r.right else r.left
-            val anchorCornerY = if (anchorOnBottom) r.bottom else r.top
+            // The box in the model is always the whole picture, so the scale is worked out on the
+            // part that is on screen and then applied to the whole box. That keeps a cropped
+            // picture resizing evenly instead of jumping.
+            ink.imageFullRect(image0, pageW, ph, fullRect)
+            val fx = if (fullRect.width() > 0f) (anchorX - fullRect.left) / fullRect.width() else 0f
+            val fy = if (fullRect.height() > 0f) (anchorY - fullRect.top) / fullRect.height() else 0f
             val handleCornerX = if (anchorOnRight) r.left else r.right
             val handleCornerY = if (anchorOnBottom) r.top else r.bottom
-            val ax = turnedX(anchorCornerX, anchorCornerY)
-            val ay = turnedY(anchorCornerX, anchorCornerY)
-            val hx = turnedX(handleCornerX, handleCornerY)
-            val hy = turnedY(handleCornerX, handleCornerY)
-            val raw = hypot(px - ax, py - ay) / max(1f, hypot(hx - ax, hy - ay))
+            val raw = hypot(lx - anchorX, ly - anchorY) /
+                max(1f, hypot(handleCornerX - anchorX, handleCornerY - anchorY))
             var scale = raw.coerceIn(0.05f, 10f)
             scale = scale.coerceIn(0.04f / image0.width, 2f / image0.width)
-            val newW = r.width() * scale
-            val newH = newW * image0.aspect
-            val newCx = ax + (cx - ax) * scale
-            val newCy = ay + (cy - ay) * scale
+            val fw = fullRect.width() * scale
+            val fh = fullRect.height() * scale
             liveImage = image0.copy(
-                x = (newCx - newW / 2f) / pageW,
-                y = (newCy - newH / 2f) / ph,
-                width = newW / pageW
+                x = (anchorX - fx * fw) / pageW,
+                y = (anchorY - fy * fh) / ph,
+                width = fw / pageW
             )
         }
     }
@@ -2162,7 +2202,13 @@ class DocumentView @JvmOverloads constructor(
         val sel = selected
         if (commit && sel != null && handleKind == HANDLE_ROTATE && !moved) {
             // A tap on the turn handle is a quarter turn.
-            handleOrigImage?.let { liveImage = it.copy(rotation = normalizeDegrees(it.rotation + 90f)) }
+            val image0 = handleOrigImage
+            val text0 = handleOrigText
+            if (image0 != null) {
+                liveImage = image0.copy(rotation = normalizeDegrees(image0.rotation + 90f))
+            } else if (text0 != null) {
+                liveText = text0.copy(rotation = normalizeDegrees(text0.rotation + 90f))
+            }
         }
         if (commit && sel != null) {
             val state = pages[sel.page]
@@ -2190,6 +2236,7 @@ class DocumentView @JvmOverloads constructor(
         mode = Mode.NONE
         activePointerId = -1
         invalidate()
+        listener?.onSelectionFrameChanged()
     }
 
     private fun deleteSelected(sel: Selected) {
@@ -2203,8 +2250,298 @@ class DocumentView @JvmOverloads constructor(
         clearSelection()
     }
 
-    private fun hitText(t: TextData, nx: Float, ny: Float, page: Int): Boolean {
+    // ---------- Selection box for the floating bar, and non-destructive crop ----------
+
+    /**
+     * The selection's box on screen, in this view's pixels: left, top, right and bottom. A turned
+     * element reports the upright box that covers it, which is what the floating bar hangs from.
+     * Null when nothing is selected, while the element is being dragged or resized, and while
+     * cropping (the crop bar has its own frame to sit over).
+     */
+    fun selectionFrame(): FloatArray? {
+        if (pageW <= 0f) return null
+        if (mode == Mode.HANDLE) return null
+        val page = cropPage
+        if (page >= 0) {
+            val id = cropId ?: return null
+            val ph = pageHeights.getOrNull(page) ?: return null
+            val img = liveImage ?: imagesForDraw(page, pages[page]).firstOrNull { it.id == id } ?: return null
+            ink.imageFullRect(img, pageW, ph, selRect)
+            return screenBox(page, selRect, img.rotation)
+        }
+        val sel = selected ?: return null
+        if (toolState.mode != ToolMode.TEXT && toolState.mode != ToolMode.IMAGE) return null
+        if (sel.id == hiddenTextId) return null
+        if (mode == Mode.DRAW && drawPage == sel.page && (activeTool == ToolMode.TEXT || activeTool == ToolMode.IMAGE)) return null
+        if (!selectionRect(sel, selRect)) return null
+        return screenBox(sel.page, selRect, rotationOf(sel))
+    }
+
+    /** A page-space box turned into this view's pixels, widened to the box that covers the turn. */
+    private fun screenBox(page: Int, r: RectF, rotation: Float): FloatArray? {
+        if (page < 0 || page >= pageTops.size) return null
+        val sx = pagePad * zoom + tx
+        val sy = pageTops[page] * zoom + ty
+        var l = sx + r.left * zoom
+        var t = sy + r.top * zoom
+        var rr = sx + r.right * zoom
+        var b = sy + r.bottom * zoom
+        if (rotation != 0f) {
+            val cx = (l + rr) / 2f
+            val cy = (t + b) / 2f
+            val rad = Math.toRadians(rotation.toDouble())
+            val cs = kotlin.math.cos(rad).toFloat()
+            val sn = kotlin.math.sin(rad).toFloat()
+            var minX = Float.MAX_VALUE
+            var minY = Float.MAX_VALUE
+            var maxX = -Float.MAX_VALUE
+            var maxY = -Float.MAX_VALUE
+            for (k in 0 until 4) {
+                val px = if (k == 0 || k == 2) l else rr
+                val py = if (k < 2) t else b
+                val dx = px - cx
+                val dy = py - cy
+                val x = cx + dx * cs - dy * sn
+                val y = cy + dx * sn + dy * cs
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                if (y > maxY) maxY = y
+            }
+            l = minX
+            t = minY
+            rr = maxX
+            b = maxY
+        }
+        return floatArrayOf(l, t, rr, b)
+    }
+
+    fun cropActive(): Boolean = cropPage >= 0
+
+    /** Lets go of whatever is selected, so the floating bar and its handles go away. */
+    fun deselect() {
+        if (cropPage >= 0) cancelCrop()
+        clearSelection()
+    }
+
+    /**
+     * Starts cropping: the whole picture is put on screen, including what was trimmed before, and a
+     * frame over it marks what stays. The file is never rewritten, only the fractions are kept.
+     */
+    fun beginCrop(page: Int, id: String) {
+        val state = pages[page] ?: return
+        val img = imagesForDraw(page, state).firstOrNull { it.id == id } ?: return
+        cropPage = page
+        cropId = id
+        cropValues[0] = img.cropLeft
+        cropValues[1] = img.cropTop
+        cropValues[2] = img.cropRight
+        cropValues[3] = img.cropBottom
+        liveImage = img.copy(cropLeft = 0f, cropTop = 0f, cropRight = 0f, cropBottom = 0f)
+        cropGrip = 0
+        mode = Mode.NONE
+        invalidate()
+        listener?.onSelectionFrameChanged()
+    }
+
+    /** Back to the whole picture, still inside the crop bar so the change can be checked first. */
+    fun resetCrop() {
+        if (cropPage < 0) return
+        cropValues[0] = 0f
+        cropValues[1] = 0f
+        cropValues[2] = 0f
+        cropValues[3] = 0f
+        invalidate()
+    }
+
+    fun cancelCrop() {
+        if (cropPage < 0) return
+        cropPage = -1
+        cropId = null
+        cropGrip = 0
+        liveImage = null
+        invalidate()
+        listener?.onSelectionFrameChanged()
+    }
+
+    fun applyCrop() {
+        val page = cropPage
+        val id = cropId
+        val base = liveImage
+        cropPage = -1
+        cropId = null
+        cropGrip = 0
+        liveImage = null
+        if (page >= 0 && id != null && base != null) {
+            val img = base.copy(
+                cropLeft = cropValues[0],
+                cropTop = cropValues[1],
+                cropRight = cropValues[2],
+                cropBottom = cropValues[3]
+            )
+            val state = pages[page]
+            val list = (state?.images ?: emptyList()).map { if (it.id == id) img else it }
+            setPending(Pending(page, state, emptyList(), emptyList(), null, null, null, list))
+            listener?.onImageChanged(page, img)
+            select(page, SelectionKind.IMAGE, id)
+        }
+        invalidate()
+        listener?.onSelectionFrameChanged()
+    }
+
+    /** True when the touch landed on the crop frame; false lets the page scroll as usual. */
+    private fun beginCropTouch(event: MotionEvent): Boolean {
+        val page = cropPage
+        val img = liveImage
+        if (page < 0 || img == null) return false
+        val ph = pageHeights.getOrNull(page) ?: return false
+        val px = docX(event.getX(0)) - pagePad
+        val py = docY(event.getY(0)) - pageTops[page]
+        val lp = cropLocal(img, page, px, py)
+        val lx = lp[0]
+        val ly = lp[1]
+        ink.imageFullRect(img, pageW, ph, fullRect)
+        val w = fullRect.width()
+        val h = fullRect.height()
+        val l = fullRect.left + w * cropValues[0]
+        val t = fullRect.top + h * cropValues[1]
+        val r = fullRect.right - w * cropValues[2]
+        val b = fullRect.bottom - h * cropValues[3]
+        val tol = 26f * density / zoom
+        cropGrip = when {
+            hypot(lx - l, ly - t) <= tol -> 1
+            hypot(lx - r, ly - t) <= tol -> 2
+            hypot(lx - l, ly - b) <= tol -> 3
+            hypot(lx - r, ly - b) <= tol -> 4
+            lx >= l && lx <= r && ly >= t && ly <= b -> 5
+            else -> 0
+        }
+        if (cropGrip == 0) return false
+        mode = Mode.CROP
+        activePointerId = event.getPointerId(0)
+        cropTouchX = lx
+        cropTouchY = ly
+        System.arraycopy(cropValues, 0, cropStart, 0, 4)
+        invalidate()
+        return true
+    }
+
+    /** A page point brought into the picture's own upright frame, so a turned picture crops evenly. */
+    private fun cropLocal(img: ImageData, page: Int, px: Float, py: Float): FloatArray {
+        if (img.rotation == 0f) return floatArrayOf(px, py)
         val ph = pageHeights[page]
+        ink.imageFullRect(img, pageW, ph, fullRect)
+        val rad = Math.toRadians(-img.rotation.toDouble())
+        val cs = kotlin.math.cos(rad).toFloat()
+        val sn = kotlin.math.sin(rad).toFloat()
+        val dx = px - fullRect.centerX()
+        val dy = py - fullRect.centerY()
+        return floatArrayOf(fullRect.centerX() + dx * cs - dy * sn, fullRect.centerY() + dx * sn + dy * cs)
+    }
+
+    private fun onCropMove(event: MotionEvent) {
+        val idx = event.findPointerIndex(activePointerId)
+        if (idx < 0) return
+        val page = cropPage
+        val img = liveImage
+        if (page < 0 || img == null) return
+        val ph = pageHeights.getOrNull(page) ?: return
+        ink.imageFullRect(img, pageW, ph, fullRect)
+        val w = max(1f, fullRect.width())
+        val h = max(1f, fullRect.height())
+        val lp = cropLocal(img, page, docX(event.getX(idx)) - pagePad, docY(event.getY(idx)) - pageTops[page])
+        val minFrac = 0.06f
+        if (cropGrip == 5) {
+            val dx = (lp[0] - cropTouchX) / w
+            val dy = (lp[1] - cropTouchY) / h
+            cropValues[0] = (cropStart[0] + dx).coerceIn(0f, max(0f, 1f - minFrac - cropStart[2]))
+            cropValues[1] = (cropStart[1] + dy).coerceIn(0f, max(0f, 1f - minFrac - cropStart[3]))
+            cropValues[2] = cropStart[2]
+            cropValues[3] = cropStart[3]
+        } else {
+            val fx = ((lp[0] - fullRect.left) / w).coerceIn(0f, 1f)
+            val fy = ((lp[1] - fullRect.top) / h).coerceIn(0f, 1f)
+            when (cropGrip) {
+                1 -> {
+                    cropValues[0] = fx.coerceIn(0f, max(0f, 1f - cropValues[2] - minFrac))
+                    cropValues[1] = fy.coerceIn(0f, max(0f, 1f - cropValues[3] - minFrac))
+                }
+                2 -> {
+                    cropValues[2] = (1f - fx).coerceIn(0f, max(0f, 1f - cropValues[0] - minFrac))
+                    cropValues[1] = fy.coerceIn(0f, max(0f, 1f - cropValues[3] - minFrac))
+                }
+                3 -> {
+                    cropValues[0] = fx.coerceIn(0f, max(0f, 1f - cropValues[2] - minFrac))
+                    cropValues[3] = (1f - fy).coerceIn(0f, max(0f, 1f - cropValues[1] - minFrac))
+                }
+                4 -> {
+                    cropValues[2] = (1f - fx).coerceIn(0f, max(0f, 1f - cropValues[0] - minFrac))
+                    cropValues[3] = (1f - fy).coerceIn(0f, max(0f, 1f - cropValues[1] - minFrac))
+                }
+            }
+        }
+        invalidate()
+    }
+
+    /** The whole picture, dimmed outside the frame, with grips on the four corners. */
+    private fun drawCropOverlay(canvas: Canvas, first: Int, last: Int) {
+        val page = cropPage
+        if (page < first || page > last) return
+        val img = liveImage ?: return
+        val ph = pageHeights.getOrNull(page) ?: return
+        val sx = pagePad * zoom + tx
+        val sy = pageTops[page] * zoom + ty
+        ink.imageFullRect(img, pageW, ph, fullRect)
+        val full = RectF(
+            sx + fullRect.left * zoom,
+            sy + fullRect.top * zoom,
+            sx + fullRect.right * zoom,
+            sy + fullRect.bottom * zoom
+        )
+        val w = full.width()
+        val h = full.height()
+        val l = full.left + w * cropValues[0]
+        val t = full.top + h * cropValues[1]
+        val r = full.right - w * cropValues[2]
+        val b = full.bottom - h * cropValues[3]
+        canvas.save()
+        if (img.rotation != 0f) canvas.rotate(img.rotation, full.centerX(), full.centerY())
+        selectionFill.color = 0x66000000
+        cropBand.set(full.left, full.top, full.right, t)
+        canvas.drawRect(cropBand, selectionFill)
+        cropBand.set(full.left, b, full.right, full.bottom)
+        canvas.drawRect(cropBand, selectionFill)
+        cropBand.set(full.left, t, l, b)
+        canvas.drawRect(cropBand, selectionFill)
+        cropBand.set(r, t, full.right, b)
+        canvas.drawRect(cropBand, selectionFill)
+
+        selectionPaint.color = 0xFFFFFFFF.toInt()
+        selectionPaint.strokeWidth = 2f * density
+        selectionPaint.pathEffect = null
+        cropScreen.set(l, t, r, b)
+        canvas.drawRect(cropScreen, selectionPaint)
+        selectionPaint.strokeWidth = 1f * density
+        selectionPaint.color = 0x99FFFFFF.toInt()
+        for (k in 1..2) {
+            val x = l + (r - l) * k / 3f
+            val y = t + (b - t) * k / 3f
+            canvas.drawLine(x, t, x, b, selectionPaint)
+            canvas.drawLine(l, y, r, y, selectionPaint)
+        }
+        selectionPaint.color = 0xFFFFFFFF.toInt()
+        selectionPaint.strokeWidth = 2f * density
+        selectionFill.color = 0xFFFFFFFF.toInt()
+        for (corner in 0 until 4) {
+            val cx = if (corner == 0 || corner == 2) l else r
+            val cy = if (corner < 2) t else b
+            canvas.drawCircle(cx, cy, handleRadius, selectionFill)
+            canvas.drawCircle(cx, cy, handleRadius, selectionPaint)
+        }
+        canvas.restore()
+    }
+
+    private fun hitText(t: TextData, nx: Float, ny: Float, page: Int): Boolean {        val ph = pageHeights[page]
         ink.textBounds(t, pageW, ph, textRect)
         val pad = 8f * density / zoom
         val px = nx * pageW

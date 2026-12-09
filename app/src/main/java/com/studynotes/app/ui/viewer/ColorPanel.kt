@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
 import com.studynotes.app.R
@@ -58,7 +59,14 @@ private fun hsvOf(rgb: Int): FloatArray =
 
 /** Square swatches joined into one grid: no gaps inside, one rounded outline around it all. */
 @Composable
-private fun SwatchSquareGrid(rows: List<List<Int>>, columns: Int, selectedRgb: Int, onPick: (Int) -> Unit) {
+private fun SwatchSquareGrid(
+    rows: List<List<Int>>,
+    columns: Int,
+    selectedRgb: Int,
+    /** A fixed row height keeps the grid short inside a panel that has other things to show. */
+    rowHeight: Dp = 0.dp,
+    onPick: (Int) -> Unit
+) {
     val shape = RoundedCornerShape(16.dp)
     Column(
         modifier = Modifier
@@ -66,14 +74,18 @@ private fun SwatchSquareGrid(rows: List<List<Int>>, columns: Int, selectedRgb: I
             .clip(shape)
     ) {
         rows.forEach { row ->
-            Row(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .then(if (rowHeight > 0.dp) Modifier.height(rowHeight) else Modifier)
+            ) {
                 for (i in 0 until columns) {
                     val argb = row.getOrNull(i)
                     val selected = argb != null && (argb and 0xFFFFFF) == selectedRgb
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .aspectRatio(1f)
+                            .then(if (rowHeight > 0.dp) Modifier.fillMaxHeight() else Modifier.aspectRatio(1f))
                             .background(if (argb != null) Color(argb or (0xFF shl 24)) else Color.Transparent)
                             .then(if (argb != null) Modifier.clickable { onPick(argb) } else Modifier),
                         contentAlignment = Alignment.Center
@@ -301,7 +313,13 @@ internal fun ColorPanel(
  * and recent rows are left out here — this window sets one slot's own colour.
  */
 @Composable
-internal fun ColorPickBlock(selectedRgb: Int, highlighter: Boolean, onPick: (Int) -> Unit) {
+internal fun ColorPickBlock(
+    selectedRgb: Int,
+    highlighter: Boolean,
+    /** Short rows, so the whole colour block fits a panel that has more to show under it. */
+    compact: Boolean = false,
+    onPick: (Int) -> Unit
+) {
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val label = if (dark) Color(0xFFAFB5BE) else Color(0xFF5A6068)
     var onSpectrum by remember { mutableStateOf(false) }
@@ -326,7 +344,7 @@ internal fun ColorPickBlock(selectedRgb: Int, highlighter: Boolean, onPick: (Int
                 onSpectrum = true
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
         if (onSpectrum) {
             SpectrumArea(hue = hue, saturation = saturation, value = brightness) { x, y ->
                 takeSpectrum(hue, x.coerceIn(0f, 1f), (1f - y).coerceIn(0f, 1f))
@@ -337,7 +355,13 @@ internal fun ColorPickBlock(selectedRgb: Int, highlighter: Boolean, onPick: (Int
             }
         } else {
             val rows = if (highlighter) vividPaletteRows() else fullPaletteRows()
-            SwatchSquareGrid(rows = rows, columns = rows.first().size, selectedRgb = selectedRgb, onPick = onPick)
+            SwatchSquareGrid(
+                rows = rows,
+                columns = rows.first().size,
+                selectedRgb = selectedRgb,
+                rowHeight = if (compact) 34.dp else 0.dp,
+                onPick = onPick
+            )
         }
     }
 }
