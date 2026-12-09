@@ -280,5 +280,7 @@
     <string name="quick_settings_generic">إعدادات الأداة</string>
     <string name="quick_settings_text_size">حجم النص</string>
     <string name="quick_settings_none">مفيش إعدادات زيادة للأداة دي</string>
+
+    <string name="pen_settings_neon_strength">قوة التوهج</string>
 </resources>
 

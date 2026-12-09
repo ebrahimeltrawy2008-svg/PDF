@@ -826,7 +826,8 @@ class DocumentView @JvmOverloads constructor(
             else toolState.penWidth * toolState.penScale.coerceIn(0.4f, 3f),
             points = if (highlighter && toolState.highlighterStraight) straightPoints() else livePoints,
             highlighterInverse = highlighter && toolState.highlighterInverse,
-            neon = toolState.penNeon
+            neon = toolState.penNeon,
+            neonStrength = toolState.penNeonStrength
         )
     }
 
@@ -1560,10 +1561,13 @@ class DocumentView @JvmOverloads constructor(
         // Stabilisation pulls the new point toward the previous one, so a shaky hand draws smoother.
         var nx = px / pageW
         var ny = py / ph
+        // A quadratic response: a quarter of the slider already steadies the line noticeably, and the
+        // top of the range is heavy. The floor keeps the nib from lagging so far behind it feels broken.
         val smoothing = toolState.penStabilization.coerceIn(0f, 0.95f)
+        val follow = max(0.05f, (1f - smoothing) * (1f - smoothing))
         if (last != null && smoothing > 0f) {
-            nx = last.x + (nx - last.x) * (1f - smoothing)
-            ny = last.y + (ny - last.y) * (1f - smoothing)
+            nx = last.x + (nx - last.x) * follow
+            ny = last.y + (ny - last.y) * follow
         }
         livePoints.add(StrokePoint(nx, ny, p, max(0L, time - liveStartTime)))
     }

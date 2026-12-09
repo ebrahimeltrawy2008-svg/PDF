@@ -173,7 +173,10 @@ internal fun PenSettingsPanel(
                 }
                 val widthPx = toolState.penWidth * toolState.penScale.coerceIn(0.4f, 3f) * density * 0.9f
                 drawIntoCanvas { c ->
-                    ink.drawSampleStroke(c.nativeCanvas, path, widthPx, penColor.toArgb(), toolState.penNeon)
+                    ink.drawSampleStroke(
+                        c.nativeCanvas, path, widthPx, penColor.toArgb(),
+                        toolState.penNeon, toolState.penNeonStrength
+                    )
                 }
             }
         }
@@ -258,6 +261,18 @@ internal fun PenSettingsPanel(
                 accent = label,
                 track = track
             ) { onToolUpdate { state -> state.copy(penNeon = it) } }
+
+            if (toolState.penNeon) {
+                SettingSlider(
+                    name = stringResource(R.string.pen_settings_neon_strength),
+                    value = toolState.penNeonStrength,
+                    range = 0f..1f,
+                    label = (toolState.penNeonStrength * 100f).roundToInt().toString() + "%",
+                    textColor = label,
+                    accent = accent,
+                    track = track
+                ) { onToolUpdate { state -> state.copy(penNeonStrength = it) } }
+            }
 
             SettingSlider(
                 name = stringResource(R.string.pen_settings_scale),

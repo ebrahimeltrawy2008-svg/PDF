@@ -19,7 +19,9 @@ import com.studynotes.app.data.model.StrokeData
 import com.studynotes.app.data.model.StrokePoint
 import com.studynotes.app.data.model.TapeData
 import com.studynotes.app.data.model.TextData
+import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.max
 import kotlin.math.min
 
@@ -55,7 +57,7 @@ class InkRenderer {
     /** One stroke's halo, rendered once into a small bitmap and then drawn as a bitmap. */
     private class Halo(val bitmap: Bitmap, val bounds: RectF)
 
-    private data class HaloKey(val id: String, val width: Int, val points: Int, val tail: Int)
+    private data class HaloKey(val id: String, val width: Int, val points: Int, val tail: Int, val strength: Int)
 
     /**
      * Finished strokes keep their halo as a bitmap: drawing two blurred paths per stroke on every
@@ -340,21 +342,25 @@ class InkRenderer {
         val widthPx = max(0.5f, s.width * pageW / 1000f)
         // The neon look is a near-white core with the pen's own colour glowing around it, so the
         // ink stays readable on paper while the halo carries the colour.
+        val strength = s.neonStrength.coerceIn(0f, 1f)
         if (s.neon) {
             // A finished stroke reuses its rendered halo; the stroke being drawn right now, which
             // changes every frame, is the only one that blurs directly.
-            if (useCache) drawCachedHalo(canvas, s, built, widthPx, color) else drawHaloPasses(canvas, neonPath(built), widthPx, color)
+            if (useCache) drawCachedHalo(canvas, s, built, widthPx, color, strength)
+            else drawHaloPasses(canvas, neonPath(built), widthPx, color, strength)
         }
         if (built.filled) {
             // A translucent fountain stroke is two shapes (body and round ends); blend them as one.
             val layered = colorOverride == null && built.extra != null && Color.alpha(color) < 255
             val saved = if (layered) canvas.saveLayerAlpha(0f, 0f, pageW, pageH, Color.alpha(color)) else -1
-            fillPaint.color = if (layered) color or (0xFF shl 24) else color
+            // The body is the ink lifted a little toward white, so the tube reads as lit.
+            val body = if (s.neon) lighten(color, NEON_BODY_LIGHTEN) else color
+            fillPaint.color = if (layered) body or (0xFF shl 24) else body
             canvas.drawPath(built.path, fillPaint)
             built.extra?.let { canvas.drawPath(it, fillPaint) }
             if (layered) canvas.restoreToCount(saved)
         } else {
-            strokePaint.color = color
+            strokePaint.color = if (s.neon) lighten(color, NEON_BODY_LIGHTEN) else color
             strokePaint.strokeWidth = widthPx
             strokePaint.strokeCap = Paint.Cap.ROUND
             canvas.drawPath(built.path, strokePaint)
@@ -381,38 +387,54 @@ class InkRenderer {
      * glow fades out instead of ending at the stroke's edge. Both the spread and the blur radius
      * follow the stroke width, so a thick pen glows wider than a thin one.
      */
-    private fun drawHaloPasses(canvas: Canvas, path: Path, widthPx: Float, color: Int) {
+    private fun drawHaloPasses(canvas: Canvas, path: Path, widthPx: Float, color: Int, strength: Float) {
+        val s = strength.coerceIn(0f, 1f)
+        val wideRadius = (widthPx * (NEON_BLOOM_WIDE_FACTOR_MIN + NEON_BLOOM_WIDE_FACTOR_SPAN * s))
+            .coerceAtLeast(NEON_BLOOM_WIDE_MIN)
+        val tightRadius = (widthPx * (NEON_BLOOM_TIGHT_FACTOR_MIN + NEON_BLOOM_TIGHT_FACTOR_SPAN * s))
+            .coerceAtLeast(NEON_BLOOM_TIGHT_MIN)
         glowPaint.color = color
-        glowPaint.strokeWidth = widthPx * NEON_HALO_OUTER
-        glowPaint.alpha = NEON_OUTER_ALPHA
-        glowPaint.maskFilter = blurFor(widthPx * NEON_BLUR * 2.1f)
+        glowPaint.strokeWidth = widthPx
+        // 1) the wide, faint bloom
+        glowPaint.alpha = (255f * NEON_BLOOM_WIDE_ALPHA_SPAN * s).roundToInt().coerceIn(0, 255)
+        glowPaint.maskFilter = blurFor(wideRadius)
         canvas.drawPath(path, glowPaint)
-        glowPaint.strokeWidth = widthPx * NEON_HALO_INNER
-        glowPaint.alpha = NEON_INNER_ALPHA
-        glowPaint.maskFilter = blurFor(widthPx * NEON_BLUR)
+        // 2) the tighter, brighter bloom that keeps the colour saturated at the line
+        glowPaint.alpha = (255f * NEON_BLOOM_TIGHT_ALPHA_SPAN * s).roundToInt().coerceIn(0, 255)
+        glowPaint.maskFilter = blurFor(tightRadius)
         canvas.drawPath(path, glowPaint)
     }
 
-    private fun drawCachedHalo(canvas: Canvas, s: StrokeData, built: Built, widthPx: Float, color: Int) {
+    /** [c] lerped a fraction [t] toward white, keeping its alpha. */
+    private fun lighten(c: Int, t: Float): Int {
+        val f = t.coerceIn(0f, 1f)
+        val r = (Color.red(c) + (255 - Color.red(c)) * f).toInt()
+        val g = (Color.green(c) + (255 - Color.green(c)) * f).toInt()
+        val b = (Color.blue(c) + (255 - Color.blue(c)) * f).toInt()
+        return (Color.alpha(c) shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
+    private fun drawCachedHalo(canvas: Canvas, s: StrokeData, built: Built, widthPx: Float, color: Int, strength: Float) {
         val tail = s.points.last().let { ((it.x * 4096f).toInt() shl 16) xor (it.y * 4096f).toInt() }
         val key = HaloKey(
             id = s.id,
             width = (widthPx * 4f).toInt(),
             points = s.points.size,
-            tail = tail
+            tail = tail,
+            strength = (strength * 100f).toInt()
         )
         var halo = halos[key]
         if (halo == null) {
             if (haloBudget <= 0) {
                 // No budget left this frame: draw it the slow way rather than show a stroke with no
                 // glow. Pages that fit the budget never take this path.
-                drawHaloPasses(canvas, neonPath(built), widthPx, color)
+                drawHaloPasses(canvas, neonPath(built), widthPx, color, strength)
                 return
             }
             haloBudget--
-            halo = buildHalo(built, widthPx, color)
+            halo = buildHalo(built, widthPx, color, strength)
             if (halo == null) {
-                drawHaloPasses(canvas, neonPath(built), widthPx, color)
+                drawHaloPasses(canvas, neonPath(built), widthPx, color, strength)
                 return
             }
             halos[key] = halo
@@ -421,12 +443,15 @@ class InkRenderer {
         canvas.drawBitmap(halo.bitmap, null, halo.bounds, haloPaint)
     }
 
-    private fun buildHalo(built: Built, widthPx: Float, color: Int): Halo? {
+    private fun buildHalo(built: Built, widthPx: Float, color: Int, strength: Float): Halo? {
         val path = neonPath(built)
         val bounds = RectF()
         path.computeBounds(bounds, true)
         if (bounds.isEmpty) return null
-        val pad = widthPx * (NEON_HALO_OUTER / 2f) + widthPx * NEON_BLUR * 6f
+        val s = strength.coerceIn(0f, 1f)
+        val widest = (widthPx * (NEON_BLOOM_WIDE_FACTOR_MIN + NEON_BLOOM_WIDE_FACTOR_SPAN * s))
+            .coerceAtLeast(NEON_BLOOM_WIDE_MIN)
+        val pad = widthPx / 2f + widest * 3f
         bounds.inset(-pad, -pad)
         // Half a pixel per page unit: a glow is a soft gradient, so it is drawn back larger without
         // anyone seeing it, and two hundred of them fit in a few megabytes.
@@ -438,7 +463,7 @@ class InkRenderer {
         val c = Canvas(bitmap)
         c.scale(w / bounds.width(), h / bounds.height())
         c.translate(-bounds.left, -bounds.top)
-        drawHaloPasses(c, path, widthPx, color)
+        drawHaloPasses(c, path, widthPx, color, strength)
         return Halo(bitmap, bounds)
     }
 
@@ -450,9 +475,9 @@ class InkRenderer {
     }
 
     /** Draws one sample stroke exactly as the page does, so a settings preview shows the real ink. */
-    fun drawSampleStroke(canvas: Canvas, path: Path, widthPx: Float, color: Int, neon: Boolean) {
-        if (neon) drawHaloPasses(canvas, path, widthPx, color)
-        strokePaint.color = color
+    fun drawSampleStroke(canvas: Canvas, path: Path, widthPx: Float, color: Int, neon: Boolean, strength: Float = 0.6f) {
+        if (neon) drawHaloPasses(canvas, path, widthPx, color, strength)
+        strokePaint.color = if (neon) lighten(color, NEON_BODY_LIGHTEN) else color
         strokePaint.strokeWidth = max(0.5f, widthPx)
         strokePaint.strokeCap = Paint.Cap.ROUND
         canvas.drawPath(path, strokePaint)
@@ -496,10 +521,19 @@ class InkRenderer {
             dot.addCircle(xs[0], ys[0], max(widthPx / 2f, 0.5f), Path.Direction.CW)
             return Built(dot, null, true)
         }
-        return if (s.tool == PenType.FOUNTAIN) {
-            buildFountain(kept, xs, ys, count, widthPx, unit)
-        } else {
-            buildLine(xs, ys, count)
+        return when {
+            s.tool == PenType.FOUNTAIN -> buildRibbon(
+                kept, xs, ys, count, widthPx, unit,
+                pressureFloor = 0.4f, pressureSpan = 0.9f, speedAware = true, taperEnds = true
+            )
+            // A ballpoint follows the pen's press too: the width was only ever used by the fountain
+            // pen, so pressure and sensitivity did nothing on the plain pen. Strokes drawn with a
+            // steady press keep the cheap constant-width path and look exactly as they did.
+            s.tool == PenType.BALLPOINT && kept.any { abs(it.pressure - kept[0].pressure) > 0.03f } -> buildRibbon(
+                kept, xs, ys, count, widthPx, unit,
+                pressureFloor = 0.55f, pressureSpan = 0.45f, speedAware = false, taperEnds = false
+            )
+            else -> buildLine(xs, ys, count)
         }
     }
 
@@ -519,32 +553,42 @@ class InkRenderer {
         return Built(path, null, false)
     }
 
-    /** Pressure and velocity sensitive outline, smoothed with quadratic Beziers. */
-    private fun buildFountain(
+    /**
+     * A width-varying outline, smoothed with quadratic Beziers. The fountain pen uses it with the
+     * speed term and tapered ends; the ballpoint uses it with pressure alone, so pressing harder
+     * lays a heavier line.
+     */
+    private fun buildRibbon(
         kept: List<StrokePoint>,
         xs: FloatArray,
         ys: FloatArray,
         n: Int,
         baseW: Float,
-        unit: Float
+        unit: Float,
+        pressureFloor: Float,
+        pressureSpan: Float,
+        speedAware: Boolean,
+        taperEnds: Boolean
     ): Built {
         val w = FloatArray(n)
         var previous = baseW * 0.6f
         for (i in 0 until n) {
             val pressure = kept[i].pressure.coerceIn(0.05f, 1f)
             var speedFactor = 1f
-            if (i > 0 && kept[i].time != kept[i - 1].time) {
+            if (speedAware && i > 0 && kept[i].time != kept[i - 1].time) {
                 val dt = max(1L, kept[i].time - kept[i - 1].time).toFloat()
                 val speedUnits = hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]) / unit / dt
                 speedFactor = 1f - 0.5f * min(1f, speedUnits / 1.2f)
             }
-            val target = baseW * (0.4f + 0.9f * pressure) * speedFactor
+            val target = baseW * (pressureFloor + pressureSpan * pressure) * speedFactor
             val taperIn = if (i < 3) 0.55f + 0.15f * i else 1f
             previous = previous * 0.65f + target * taperIn * 0.35f
             w[i] = max(0.4f, previous)
         }
-        for (k in 0 until min(3, n)) {
-            w[n - 1 - k] = w[n - 1 - k] * (0.6f + 0.13f * k)
+        if (taperEnds) {
+            for (k in 0 until min(3, n)) {
+                w[n - 1 - k] = w[n - 1 - k] * (0.6f + 0.13f * k)
+            }
         }
 
         val lx = FloatArray(n)
@@ -593,15 +637,19 @@ class InkRenderer {
         const val MIN_DIST = 0.35f
         const val HIGHLIGHT_ALPHA = 0xB4
 
-        /** Neon: the white core's width as a fraction of the stroke's own width. */
-        private const val NEON_CORE_SCALE = 0.5f
-        /** Neon halo: the stroke is redrawn this many times wider than the ink for each pass. */
-        private const val NEON_HALO_OUTER = 3.4f
-        private const val NEON_HALO_INNER = 2.1f
-        /** Neon halo: blur radius as a fraction of the stroke width, so thick pens glow wider. */
-        private const val NEON_BLUR = 1.1f
-        private const val NEON_OUTER_ALPHA = 70
-        private const val NEON_INNER_ALPHA = 120
+        /** Neon: the white-hot core's width as a fraction of the stroke's own width. */
+        private const val NEON_CORE_SCALE = 0.3f
+        /** Neon: how far the body is lifted toward white, so the tube reads as lit. */
+        private const val NEON_BODY_LIGHTEN = 0.10f
+        /** Neon bloom, the numbers xnotes uses: radius = width × (MIN + SPAN × strength). */
+        private const val NEON_BLOOM_WIDE_FACTOR_MIN = 1.8f
+        private const val NEON_BLOOM_WIDE_FACTOR_SPAN = 5.0f
+        private const val NEON_BLOOM_WIDE_MIN = 6f
+        private const val NEON_BLOOM_WIDE_ALPHA_SPAN = 0.42f
+        private const val NEON_BLOOM_TIGHT_FACTOR_MIN = 0.7f
+        private const val NEON_BLOOM_TIGHT_FACTOR_SPAN = 1.8f
+        private const val NEON_BLOOM_TIGHT_MIN = 2.5f
+        private const val NEON_BLOOM_TIGHT_ALPHA_SPAN = 0.85f
         /** How much memory the cached halos may take, and how many may be built in one frame. */
         private const val HALO_BUDGET = 24 * 1024 * 1024
         private const val HALO_BUILDS_PER_FRAME = 8

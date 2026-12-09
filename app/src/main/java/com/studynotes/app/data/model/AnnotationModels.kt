@@ -30,7 +30,10 @@ data class StrokeData(
     val highlighterInverse: Boolean = false,
     /** Neon: this stroke glows. Kept per stroke, so switching neon on or off never restyles the
      *  strokes already on the page, and the glow reaches the exported PDF too. */
-    val neon: Boolean = false
+    val neon: Boolean = false,
+    /** Neon strength 0..1: how far the halo reaches and how bright it is. Stored per stroke with
+     *  [neon], so a later change of the slider never restyles what is already drawn. */
+    val neonStrength: Float = 0.6f
 )
 
 /** Rectangle coordinates are normalized to the page (0..1). */
@@ -137,5 +140,7 @@ data class ToolState(
      *  grow with the page. */
     val highlighterZoomLock: Boolean = false,
     /** Highlighter: lighten a dark page (SCREEN blend) instead of darkening a light one. */
-    val highlighterInverse: Boolean = false
+    val highlighterInverse: Boolean = false,
+    /** How far a neon stroke's halo reaches and how bright it is, 0..1. */
+    val penNeonStrength: Float = 0.6f
 )

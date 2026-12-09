@@ -45,6 +45,18 @@ class GlassBackdrop(val bitmap: Bitmap, val x: Int, val y: Int)
 
 val LocalGlassBackdrop = staticCompositionLocalOf<GlassBackdrop?> { null }
 
+/** Which edge of a panel a chat-bubble tail grows out of. */
+enum class TailSide { Left, Right }
+
+/**
+ * A tail on the panel's own edge, aimed at the tool the panel belongs to. [centerY] is measured
+ * from the panel's top, in pixels, so the tail follows the anchor down the bar.
+ */
+@Immutable
+class GlassTail(val side: TailSide, val centerY: Float)
+
+val LocalGlassTail = staticCompositionLocalOf<GlassTail?> { null }
+
 /**
  * A popup that opens directly under [anchor], centred on it, and hands its content the picture the
  * glass blurs. When the anchor is too low on the screen the panel opens above it instead, and it is
@@ -86,7 +98,8 @@ fun GlassPopup(
             ): IntOffset {
                 if (beside) {
                     // Beside the anchor, never over it: the panel opens to its left when there is
-                    // room, otherwise to its right, and is centred on it vertically.
+                    // room, otherwise to its right, and is centred on it vertically. The gap is
+                    // small because the panel's own tail reaches the rest of the way.
                     val top = anchor?.top?.roundToInt() ?: marginPx
                     val bottom = anchor?.bottom?.roundToInt() ?: marginPx
                     val left = anchor?.left?.roundToInt() ?: marginPx
@@ -124,55 +137,46 @@ fun GlassPopup(
         onDismissRequest = onDismiss
     ) {
         CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
-            if (beside) BesideAnchor(anchor) { content() } else content()
+            if (beside) BesideAnchor(anchor, hostView) { content() } else content()
         }
     }
 }
 
-/** The gap the pointer lives in, on the side of the panel that faces the anchor. */
-private val ARROW_SPACE = 11.dp
-
 /**
- * Puts a pointer on the panel's edge, aimed at the anchor it was opened from, the way a chat app's
- * reaction popup does. The triangle is placed from the panel's own place in the window and the
- * anchor's centre, so it stays aimed at the right tool wherever that tool sits in the bar.
+ * Works out which edge of the panel faces the anchor and how far down that edge the anchor sits,
+ * then hands it to the panel as a tail. Nothing is drawn here: the tail is part of the panel's own
+ * shape, so it takes the same glass, the same rim and the same rounded corners as the panel.
  */
 @Composable
-private fun BesideAnchor(anchor: Rect?, content: @Composable () -> Unit) {
-    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val fill = if (dark) Color(0xFF23262E) else Color(0xFFFFFFFF)
-    val edge = if (dark) Color(0x3DFFFFFF) else Color(0x66FFFFFF)
-    var panel by remember { mutableStateOf(Rect.Zero) }
-    Box {
-        // The pointer lives in the gap beside the panel, so the panel is inset by that gap and the
-        // canvas covers the whole popup.
+private fun BesideAnchor(anchor: Rect?, hostView: android.view.View, content: @Composable () -> Unit) {
+    var tail by remember { mutableStateOf<GlassTail?>(null) }
+    val popupView = LocalView.current
+    CompositionLocalProvider(LocalGlassTail provides tail) {
         Box(
-            Modifier
-                .padding(horizontal = ARROW_SPACE)
-                .onGloballyPositioned { panel = Rect(it.positionInWindow(), it.size.toSize()) }
+            Modifier.onGloballyPositioned { coords ->
+                if (anchor != null) {
+                    // The anchor is measured in the host window, the panel in the popup window, and
+                    // those two do not share an origin. Both are brought to screen coordinates first,
+                    // so the tail lands on the tool instead of near it.
+                    val hostOrigin = IntArray(2)
+                    runCatching { hostView.getLocationOnScreen(hostOrigin) }
+                    val popupOrigin = IntArray(2)
+                    runCatching { popupView.getLocationOnScreen(popupOrigin) }
+                    val place = coords.positionInWindow()
+                    val panelLeft = popupOrigin[0] - hostOrigin[0] + place.x
+                    val panelTop = popupOrigin[1] - hostOrigin[1] + place.y
+                    val panelRight = panelLeft + coords.size.width
+                    // The side is settled once, so the panel never flips while it is open. The height
+                    // keeps following the layout: the popup window's place on screen is not always
+                    // ready on the first frame, and a wrong first read has to correct itself.
+                    val side = tail?.side
+                        ?: if (panelRight < anchor.center.x) TailSide.Right else TailSide.Left
+                    val next = GlassTail(side, anchor.center.y - panelTop)
+                    if (tail?.side != next.side || tail?.centerY != next.centerY) tail = next
+                }
+            }
         ) {
             content()
-        }
-        if (anchor != null) {
-            Canvas(Modifier.matchParentSize()) {
-                val arrowOnRight = panel.right < anchor.center.x
-                val inset = 14.dp.toPx()
-                val y = (anchor.center.y - panel.top).coerceIn(inset, (size.height - inset).coerceAtLeast(inset))
-                val s = 9.dp.toPx()
-                val path = Path()
-                if (arrowOnRight) {
-                    path.moveTo(size.width, y)
-                    path.lineTo(size.width - s, y - s * 0.75f)
-                    path.lineTo(size.width - s, y + s * 0.75f)
-                } else {
-                    path.moveTo(0f, y)
-                    path.lineTo(s, y - s * 0.75f)
-                    path.lineTo(s, y + s * 0.75f)
-                }
-                path.close()
-                drawPath(path, fill)
-                drawPath(path, edge, style = Stroke(width = 1.dp.toPx()))
-            }
         }
     }
 }

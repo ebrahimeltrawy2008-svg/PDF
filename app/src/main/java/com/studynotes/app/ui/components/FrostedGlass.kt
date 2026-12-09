@@ -28,7 +28,15 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -44,6 +52,10 @@ import kotlin.math.roundToInt
 
 /** How strongly what is behind the panel is blurred. */
 private val BLUR = 30.dp
+
+/** The chat-bubble tail's reach and how tall it is where it meets the panel. */
+private val TAIL_WIDTH = 12.dp
+private val TAIL_HEIGHT = 22.dp
 
 /** Below Android 12 the backdrop is shrunk and drawn back large, which is a cheap blur. */
 private const val FALLBACK_SHRINK = 14
@@ -68,6 +80,18 @@ fun FrostedPanel(
 ) {
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val shot = backdrop ?: LocalGlassBackdrop.current
+    // A tail turns the panel's outline into one continuous surface: the same shape is used for the
+    // clip, the glass tint, the blurred backdrop and the rim.
+    val tail = LocalGlassTail.current
+    val panelShape: Shape = if (tail == null) shape else RoundedTailShape(
+        corner = 26.dp,
+        side = tail.side,
+        centerY = tail.centerY,
+        tailWidth = TAIL_WIDTH,
+        tailHeight = TAIL_HEIGHT
+    )
+    val tailPadStart = if (tail?.side == TailSide.Left) TAIL_WIDTH else 0.dp
+    val tailPadEnd = if (tail?.side == TailSide.Right) TAIL_WIDTH else 0.dp
     val tint = if (dark) Color(0x701A1820) else Color(0x7AFFFFFF)
     val rim = if (dark) Color(0x3DFFFFFF) else Color(0x66FFFFFF)
     val blurPx = with(LocalDensity.current) { BLUR.toPx() }
@@ -109,12 +133,12 @@ fun FrostedPanel(
             .onGloballyPositioned { panelInWindow = it.positionInWindow() }
             .shadow(
                 elevation = shadowElevation,
-                shape = shape,
+                shape = panelShape,
                 clip = false,
                 ambientColor = Color.Black.copy(alpha = if (dark) 0.25f else 0.14f),
                 spotColor = Color.Black.copy(alpha = if (dark) 0.3f else 0.18f)
             )
-            .clip(shape)
+            .clip(panelShape)
     ) {
         if (bitmap != null && image != null && shot != null) {
             Canvas(
@@ -139,7 +163,50 @@ fun FrostedPanel(
             }
         }
         Box(Modifier.matchParentSize().background(tint))
-        Box(Modifier.matchParentSize().border(1.dp, rim, shape))
-        Column(modifier = Modifier.padding(contentPadding), content = content)
+        Box(Modifier.matchParentSize().border(1.dp, rim, panelShape))
+        Column(
+            modifier = Modifier
+                .padding(contentPadding)
+                .padding(start = tailPadStart, end = tailPadEnd),
+            content = content
+        )
+    }
+}
+
+/**
+ * A rounded panel with a chat-bubble tail growing out of one edge. The tail is part of the same
+ * outline, so the panel's clip, its glass tint, its blurred backdrop and its rim all follow the one
+ * shape: a single continuous surface, not a triangle stuck to the side.
+ */
+class RoundedTailShape(
+    private val corner: Dp,
+    private val side: TailSide,
+    /** Where the tail's tip sits, measured from the panel's top in pixels. */
+    private val centerY: Float,
+    private val tailWidth: Dp,
+    private val tailHeight: Dp
+) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val r = with(density) { corner.toPx() }.coerceAtMost(minOf(size.width, size.height) / 2f)
+        val tw = with(density) { tailWidth.toPx() }.coerceAtMost(size.width / 3f)
+        val th = with(density) { tailHeight.toPx() }.coerceAtMost(size.height / 3f)
+        val half = th / 2f
+        val bodyLeft = if (side == TailSide.Left) tw else 0f
+        val bodyRight = if (side == TailSide.Right) size.width - tw else size.width
+        val body = Path().apply { addRoundRect(RoundRect(bodyLeft, 0f, bodyRight, size.height, CornerRadius(r))) }
+        val cy = centerY.coerceIn(r + half, (size.height - r - half).coerceAtLeast(r + half))
+        val tail = Path().apply {
+            if (side == TailSide.Left) {
+                moveTo(bodyLeft, cy - half)
+                cubicTo(bodyLeft - tw * 0.55f, cy - half * 0.8f, bodyLeft - tw * 0.95f, cy - half * 0.3f, 0f, cy)
+                cubicTo(bodyLeft - tw * 0.95f, cy + half * 0.3f, bodyLeft - tw * 0.55f, cy + half * 0.8f, bodyLeft, cy + half)
+            } else {
+                moveTo(bodyRight, cy - half)
+                cubicTo(bodyRight + tw * 0.55f, cy - half * 0.8f, bodyRight + tw * 0.95f, cy - half * 0.3f, size.width, cy)
+                cubicTo(bodyRight + tw * 0.95f, cy + half * 0.3f, bodyRight + tw * 0.55f, cy + half * 0.8f, bodyRight, cy + half)
+            }
+            close()
+        }
+        return Outline.Generic(Path().apply { op(body, tail, PathOperation.Union) })
     }
 }

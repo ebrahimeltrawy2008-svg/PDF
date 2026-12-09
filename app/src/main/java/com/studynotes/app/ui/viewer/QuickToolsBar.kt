@@ -233,7 +233,7 @@ fun QuickSlotDialog(
     }
 
     // Beside the bar, not over it, with a pointer aimed at the tool that was held down.
-    GlassPopup(anchor = anchor, beside = true, onDismiss = saveAndClose) {
+    GlassPopup(anchor = anchor, gap = 5.dp, beside = true, onDismiss = saveAndClose) {
         FrostedPanel(modifier = Modifier.width(372.dp), contentPadding = 16.dp) {
             Text(
                 text = stringResource(R.string.quick_customize),
@@ -346,7 +346,7 @@ fun QuickSlotDialog(
                 }
                 // The tool's own settings, opened in place: no need to leave the quick tools to tune
                 // the pen or the highlighter, and every tool keeps its own set.
-                Row(
+                if (hasToolSettings(tool)) Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
@@ -366,7 +366,7 @@ fun QuickSlotDialog(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                if (settingsOpen) {
+                if (settingsOpen && hasToolSettings(tool)) {
                     ToolSettingsSection(tool = tool, toolState = toolState, onToolUpdate = onToolUpdate)
                 }
                 Text(

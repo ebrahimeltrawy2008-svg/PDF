@@ -276,5 +276,7 @@
     <string name="quick_settings_generic">Tool settings</string>
     <string name="quick_settings_text_size">Text size</string>
     <string name="quick_settings_none">No extra settings for this tool</string>
+
+    <string name="pen_settings_neon_strength">Glow strength</string>
 </resources>
 

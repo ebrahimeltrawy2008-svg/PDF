@@ -17,6 +17,13 @@ import com.studynotes.app.data.model.ToolState
 import java.util.Locale
 import kotlin.math.roundToInt
 
+/** Whether a tool has settings worth opening a section for at all. */
+internal fun hasToolSettings(tool: ToolMode): Boolean = when (tool) {
+    ToolMode.BALLPOINT, ToolMode.FOUNTAIN, ToolMode.HIGHLIGHTER,
+    ToolMode.ERASER, ToolMode.TAPE, ToolMode.TEXT -> true
+    else -> false
+}
+
 /**
  * The settings of one tool, shown inside another panel (the quick-tool window) instead of on their
  * own. Each tool keeps its own set: the pen's width and pressure are not the highlighter's strength,
@@ -79,6 +86,15 @@ internal fun ToolSettingsSection(
                     name = stringResource(R.string.pen_settings_neon),
                     checked = toolState.penNeon, accent = label, track = track
                 ) { onToolUpdate { s -> s.copy(penNeon = it) } }
+                if (toolState.penNeon) {
+                    SettingSlider(
+                        name = stringResource(R.string.pen_settings_neon_strength),
+                        value = toolState.penNeonStrength,
+                        range = 0f..1f,
+                        label = (toolState.penNeonStrength * 100f).roundToInt().toString() + "%",
+                        textColor = label, accent = accent, track = track
+                    ) { onToolUpdate { s -> s.copy(penNeonStrength = it) } }
+                }
                 SettingSlider(
                     name = stringResource(R.string.pen_settings_scale),
                     value = toolState.penScale,

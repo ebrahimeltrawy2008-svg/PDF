@@ -296,6 +296,7 @@ private data class SavedToolSettings(
     val penSensitivity: Float? = null,
     val penStabilization: Float? = null,
     val penNeon: Boolean? = null,
+    val penNeonStrength: Float? = null,
     val penScale: Float? = null
 ) {
     fun toToolState(): ToolState {
@@ -321,6 +322,7 @@ private data class SavedToolSettings(
             penSensitivity = penSensitivity ?: d.penSensitivity,
             penStabilization = penStabilization ?: d.penStabilization,
             penNeon = penNeon ?: d.penNeon,
+            penNeonStrength = penNeonStrength ?: d.penNeonStrength,
             penScale = penScale ?: d.penScale
         )
     }
@@ -347,6 +349,7 @@ private data class SavedToolSettings(
             penSensitivity = s.penSensitivity,
             penStabilization = s.penStabilization,
             penNeon = s.penNeon,
+            penNeonStrength = s.penNeonStrength,
             penScale = s.penScale
         )
     }
