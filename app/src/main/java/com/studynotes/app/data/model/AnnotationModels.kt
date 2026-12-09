@@ -123,9 +123,9 @@ data class ToolState(
     val zoomLocked: Boolean = false,
     val quickBarVisible: Boolean = true,
     val tabsVisible: Boolean = true,
-    /** Whether the stylus press changes how thick the stroke is. */
+    /** Retired: the pen no longer follows the press. Nothing sets, saves or draws with these two;
+     *  they stay in the state only so its shape does not change under code that never reads them. */
     val penPressure: Boolean = true,
-    /** How strongly the press changes the width, 0 = flat, 1 = full range. */
     val penSensitivity: Float = 0.65f,
     /** How much the stroke is smoothed while drawing, 0 = raw, 0.95 = very smooth. */
     val penStabilization: Float = 0.25f,

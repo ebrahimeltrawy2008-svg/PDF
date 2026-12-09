@@ -19,7 +19,6 @@ import com.studynotes.app.data.model.StrokeData
 import com.studynotes.app.data.model.StrokePoint
 import com.studynotes.app.data.model.TapeData
 import com.studynotes.app.data.model.TextData
-import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.max
@@ -522,16 +521,10 @@ class InkRenderer {
             return Built(dot, null, true)
         }
         return when {
+            // The fountain nib lightens as the hand moves faster and lifts at the ends. Its width is
+            // the width setting; the press never changes it.
             s.tool == PenType.FOUNTAIN -> buildRibbon(
-                kept, xs, ys, count, widthPx, unit,
-                pressureFloor = 0.4f, pressureSpan = 0.9f, speedAware = true, taperEnds = true
-            )
-            // A ballpoint follows the pen's press too: the width was only ever used by the fountain
-            // pen, so pressure and sensitivity did nothing on the plain pen. Strokes drawn with a
-            // steady press keep the cheap constant-width path and look exactly as they did.
-            s.tool == PenType.BALLPOINT && kept.any { abs(it.pressure - kept[0].pressure) > 0.03f } -> buildRibbon(
-                kept, xs, ys, count, widthPx, unit,
-                pressureFloor = 0.55f, pressureSpan = 0.45f, speedAware = false, taperEnds = false
+                kept, xs, ys, count, widthPx, unit, speedAware = true, taperEnds = true
             )
             else -> buildLine(xs, ys, count)
         }
@@ -554,9 +547,8 @@ class InkRenderer {
     }
 
     /**
-     * A width-varying outline, smoothed with quadratic Beziers. The fountain pen uses it with the
-     * speed term and tapered ends; the ballpoint uses it with pressure alone, so pressing harder
-     * lays a heavier line.
+     * A width-varying outline, smoothed with quadratic Beziers: the fountain pen's line, lighter
+     * where the hand moves faster and tapered at both ends.
      */
     private fun buildRibbon(
         kept: List<StrokePoint>,
@@ -565,22 +557,19 @@ class InkRenderer {
         n: Int,
         baseW: Float,
         unit: Float,
-        pressureFloor: Float,
-        pressureSpan: Float,
         speedAware: Boolean,
         taperEnds: Boolean
     ): Built {
         val w = FloatArray(n)
         var previous = baseW * 0.6f
         for (i in 0 until n) {
-            val pressure = kept[i].pressure.coerceIn(0.05f, 1f)
             var speedFactor = 1f
             if (speedAware && i > 0 && kept[i].time != kept[i - 1].time) {
                 val dt = max(1L, kept[i].time - kept[i - 1].time).toFloat()
                 val speedUnits = hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]) / unit / dt
                 speedFactor = 1f - 0.5f * min(1f, speedUnits / 1.2f)
             }
-            val target = baseW * (pressureFloor + pressureSpan * pressure) * speedFactor
+            val target = baseW * speedFactor
             val taperIn = if (i < 3) 0.55f + 0.15f * i else 1f
             previous = previous * 0.65f + target * taperIn * 0.35f
             w[i] = max(0.4f, previous)

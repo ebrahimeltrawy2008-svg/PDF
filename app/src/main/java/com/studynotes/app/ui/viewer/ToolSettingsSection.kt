@@ -9,7 +9,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import com.studynotes.app.R
 import com.studynotes.app.data.model.EraserMode
 import com.studynotes.app.data.model.ToolMode
@@ -17,17 +16,22 @@ import com.studynotes.app.data.model.ToolState
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/** Whether a tool has settings worth opening a section for at all. */
+/**
+ * Whether a tool has settings worth opening a section for at all. A tool whose only setting was its
+ * size is left out: the size bar above already sets it, so a second one would be the same control
+ * twice.
+ */
 internal fun hasToolSettings(tool: ToolMode): Boolean = when (tool) {
     ToolMode.BALLPOINT, ToolMode.FOUNTAIN, ToolMode.HIGHLIGHTER,
-    ToolMode.ERASER, ToolMode.TAPE, ToolMode.TEXT -> true
+    ToolMode.ERASER, ToolMode.TAPE -> true
     else -> false
 }
 
 /**
  * The settings of one tool, shown inside another panel (the quick-tool window) instead of on their
- * own. Each tool keeps its own set: the pen's width and pressure are not the highlighter's strength,
- * and the eraser's size is its own too. Changes apply to the next stroke straight away.
+ * own. The size is not repeated here: the bar above the section sets it for every tool that has one.
+ * What is left is what the size bar cannot say: the pen's stabilisation, opacity and glow, the
+ * highlighter's strength and its two switches, the eraser's area mode, the tape's stripes.
  */
 @Composable
 internal fun ToolSettingsSection(
@@ -45,26 +49,6 @@ internal fun ToolSettingsSection(
     Column(modifier.fillMaxWidth()) {
         when (tool) {
             ToolMode.BALLPOINT, ToolMode.FOUNTAIN -> {
-                SettingSlider(
-                    name = stringResource(R.string.pen_settings_width),
-                    value = toolState.penWidth,
-                    range = 1f..24f,
-                    label = toolState.penWidth.roundToInt().toString(),
-                    textColor = label, accent = accent, track = track
-                ) { onToolUpdate { s -> s.copy(penWidth = it) } }
-                SettingSwitch(
-                    name = stringResource(R.string.pen_settings_pressure),
-                    checked = toolState.penPressure, accent = label, track = track
-                ) { onToolUpdate { s -> s.copy(penPressure = it) } }
-                if (toolState.penPressure) {
-                    SettingSlider(
-                        name = stringResource(R.string.pen_settings_sensitivity),
-                        value = toolState.penSensitivity,
-                        range = 0f..1f,
-                        label = (toolState.penSensitivity * 100f).roundToInt().toString() + "%",
-                        textColor = label, accent = accent, track = track
-                    ) { onToolUpdate { s -> s.copy(penSensitivity = it) } }
-                }
                 SettingSlider(
                     name = stringResource(R.string.pen_settings_stabilization),
                     value = toolState.penStabilization,
@@ -106,13 +90,6 @@ internal fun ToolSettingsSection(
 
             ToolMode.HIGHLIGHTER -> {
                 SettingSlider(
-                    name = stringResource(R.string.highlighter_settings_width),
-                    value = toolState.highlighterWidth,
-                    range = 4f..120f,
-                    label = toolState.highlighterWidth.roundToInt().toString(),
-                    textColor = label, accent = accent, track = track
-                ) { onToolUpdate { s -> s.copy(highlighterWidth = it) } }
-                SettingSlider(
                     name = stringResource(R.string.highlighter_settings_intensity),
                     value = toolState.highlighterIntensity,
                     range = 0.1f..1f,
@@ -141,13 +118,6 @@ internal fun ToolSettingsSection(
             }
 
             ToolMode.ERASER -> {
-                SettingSlider(
-                    name = stringResource(R.string.pen_settings_width),
-                    value = toolState.eraserWidth,
-                    range = 1f..80f,
-                    label = toolState.eraserWidth.roundToInt().toString(),
-                    textColor = label, accent = accent, track = track
-                ) { onToolUpdate { s -> s.copy(eraserWidth = it) } }
                 SettingSwitch(
                     name = stringResource(R.string.eraser_area),
                     checked = toolState.eraserMode == EraserMode.AREA, accent = label, track = track
@@ -159,16 +129,6 @@ internal fun ToolSettingsSection(
                     name = stringResource(R.string.tape_striped),
                     checked = toolState.tapeStriped, accent = label, track = track
                 ) { onToolUpdate { s -> s.copy(tapeStriped = it) } }
-            }
-
-            ToolMode.TEXT -> {
-                SettingSlider(
-                    name = stringResource(R.string.quick_settings_text_size),
-                    value = toolState.textSize,
-                    range = 10f..72f,
-                    label = toolState.textSize.roundToInt().toString(),
-                    textColor = label, accent = accent, track = track
-                ) { onToolUpdate { s -> s.copy(textSize = it) } }
             }
 
             else -> Text(

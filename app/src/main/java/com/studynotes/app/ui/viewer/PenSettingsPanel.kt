@@ -119,9 +119,8 @@ internal fun SettingSwitch(
 }
 
 /**
- * The pen's own settings, opened by holding the pen tool: width, pressure and how strongly it
- * changes the line, stabilisation, opacity, the neon glow, and a scale for the whole width. Every
- * change applies to the next stroke straight away.
+ * The pen's own settings, opened by holding the pen tool: width, stabilisation, opacity, the neon
+ * glow, and a scale for the whole width. Every change applies to the next stroke straight away.
  */
 @Composable
 internal fun PenSettingsPanel(
@@ -209,25 +208,6 @@ internal fun PenSettingsPanel(
                 accent = accent,
                 track = track
             ) { onToolUpdate { state -> state.copy(penWidth = it) } }
-
-            SettingSwitch(
-                name = stringResource(R.string.pen_settings_pressure),
-                checked = toolState.penPressure,
-                accent = label,
-                track = track
-            ) { onToolUpdate { state -> state.copy(penPressure = it) } }
-
-            if (toolState.penPressure) {
-                SettingSlider(
-                    name = stringResource(R.string.pen_settings_sensitivity),
-                    value = toolState.penSensitivity,
-                    range = 0f..1f,
-                    label = (toolState.penSensitivity * 100f).roundToInt().toString() + "%",
-                    textColor = label,
-                    accent = accent,
-                    track = track
-                ) { onToolUpdate { state -> state.copy(penSensitivity = it) } }
-            }
 
             SettingSlider(
                 name = stringResource(R.string.pen_settings_stabilization),

@@ -43,6 +43,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.studynotes.app.ui.components.GlassAlertDialog
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -234,17 +235,29 @@ fun QuickSlotDialog(
 
     // Beside the bar, not over it, with a pointer aimed at the tool that was held down.
     GlassPopup(anchor = anchor, gap = 5.dp, beside = true, onDismiss = saveAndClose) {
-        FrostedPanel(modifier = Modifier.width(372.dp), contentPadding = 16.dp) {
+        FrostedPanel(
+            modifier = Modifier
+                .width(372.dp)
+                .heightIn(max = if (settingsOpen) 560.dp else 470.dp),
+            contentPadding = 16.dp,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Text(
                 text = stringResource(R.string.quick_customize),
-                style = MaterialTheme.typography.titleSmall
+                style = MaterialTheme.typography.titleSmall,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(10.dp))
+            // Only the middle scrolls, and it takes just the height that is left. The panel therefore
+            // always fits beside the tool, and the buttons under it stay at its bottom edge.
             Column(
                 modifier = Modifier
-                    .heightIn(max = if (settingsOpen) 520.dp else 430.dp)
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -372,9 +385,12 @@ fun QuickSlotDialog(
                 Text(
                     text = stringResource(R.string.quick_customize_hint),
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
+            Spacer(Modifier.height(8.dp))
             // Two rows: the long labels get their own line, so nothing is wrapped or cut off.
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (onDelete != null) {

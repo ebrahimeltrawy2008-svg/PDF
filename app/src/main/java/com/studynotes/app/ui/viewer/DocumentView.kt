@@ -1553,11 +1553,9 @@ class DocumentView @JvmOverloads constructor(
             val d = hypot(px - last.x * pageW, py - last.y * ph)
             if (d < MIN_POINT_DIST / zoom) return
         }
-        val raw = if (drawingKind == Kind.STYLUS) pressure.coerceIn(0.05f, 1f) else 0.6f
-        // Pressure off gives every point the same weight; sensitivity decides how far the press
-        // pulls the width away from that even line.
-        val sensitivity = toolState.penSensitivity.coerceIn(0f, 1f)
-        val p = if (!toolState.penPressure) 1f else 1f - (1f - raw) * sensitivity
+        // Every point carries the same weight: the stroke's thickness comes from the width setting
+        // alone, so the same setting lays the same line whatever the hand does.
+        val p = 1f
         // Stabilisation pulls the new point toward the previous one, so a shaky hand draws smoother.
         var nx = px / pageW
         var ny = py / ph

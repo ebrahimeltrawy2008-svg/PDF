@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -76,6 +77,9 @@ fun FrostedPanel(
     shape: Shape = RoundedCornerShape(26.dp),
     shadowElevation: Dp = 20.dp,
     contentPadding: Dp = 14.dp,
+    /** How the rows sit across the panel: start by default, centred for a panel that is wider than
+     *  its content. */
+    horizontalAlignment: Alignment.Horizontal = Alignment.Start,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -168,6 +172,7 @@ fun FrostedPanel(
             modifier = Modifier
                 .padding(contentPadding)
                 .padding(start = tailPadStart, end = tailPadEnd),
+            horizontalAlignment = horizontalAlignment,
             content = content
         )
     }
