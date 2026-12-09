@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
 import com.studynotes.app.R
 import com.studynotes.app.data.model.EraserMode
+import com.studynotes.app.data.model.QuickSlot
 import com.studynotes.app.data.model.ToolMode
 import com.studynotes.app.data.model.ToolState
 import java.util.Locale
@@ -28,15 +29,15 @@ internal fun hasToolSettings(tool: ToolMode): Boolean = when (tool) {
 }
 
 /**
- * The settings of one tool, shown inside another panel (the quick-tool window) instead of on their
- * own. The size is not repeated here: the bar above the section sets it for every tool that has one.
- * What is left is what the size bar cannot say: the pen's stabilisation, opacity and glow, the
- * highlighter's strength and its two switches, the eraser's area mode, the tape's stripes.
+ * The settings of one quick slot, edited in place. Everything here belongs to the slot, not to the
+ * tool: two pen slots can glow differently, and changing one leaves the other alone. A slot that
+ * has never been touched shows the tool's current value and takes it over as soon as it is moved.
  */
 @Composable
 internal fun ToolSettingsSection(
-    tool: ToolMode,
+    slot: QuickSlot,
     toolState: ToolState,
+    onChange: (QuickSlot) -> Unit,
     onToolUpdate: ((ToolState) -> ToolState) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -44,77 +45,92 @@ internal fun ToolSettingsSection(
     val label = if (dark) Color(0xFFAFB5BE) else Color(0xFF5A6068)
     val track = if (dark) Color(0x33FFFFFF) else Color(0x33000000)
     val accent = MaterialTheme.colorScheme.primary
-    val alpha = ((toolState.penColorArgb ushr 24) and 0xFF).let { if (it == 0) 255 else it } / 255f
+    val alpha = ((slot.colorArgb ushr 24) and 0xFF).let { if (it == 0) 255 else it } / 255f
+    val stabilization = slot.stabilization ?: toolState.penStabilization
+    val neon = slot.neon ?: toolState.penNeon
+    val neonStrength = slot.neonStrength ?: toolState.penNeonStrength
+    val scale = slot.scale ?: toolState.penScale
+    val intensity = slot.intensity ?: toolState.highlighterIntensity
 
     Column(modifier.fillMaxWidth()) {
-        when (tool) {
+        when (slot.tool) {
             ToolMode.BALLPOINT, ToolMode.FOUNTAIN -> {
-                SettingSlider(
-                    name = stringResource(R.string.pen_settings_stabilization),
-                    value = toolState.penStabilization,
-                    range = 0f..0.9f,
-                    label = (toolState.penStabilization * 100f).roundToInt().toString() + "%",
-                    textColor = label, accent = accent, track = track
-                ) { onToolUpdate { s -> s.copy(penStabilization = it) } }
                 SettingSlider(
                     name = stringResource(R.string.pen_settings_opacity),
                     value = alpha,
                     range = 0.15f..1f,
                     label = (alpha * 100f).roundToInt().toString() + "%",
                     textColor = label, accent = accent, track = track
-                ) { value ->
-                    val a = (value * 255f).roundToInt().coerceIn(1, 255)
-                    onToolUpdate { s -> s.copy(penColorArgb = (a shl 24) or (s.penColorArgb and 0xFFFFFF)) }
+                ) { v ->
+                    val a = (v * 255f).roundToInt().coerceIn(1, 255)
+                    onChange(slot.copy(colorArgb = (a shl 24) or (slot.colorArgb and 0xFFFFFF)))
                 }
+                SettingSlider(
+                    name = stringResource(R.string.pen_settings_stabilization),
+                    value = stabilization,
+                    range = 0f..0.9f,
+                    label = (stabilization * 100f).roundToInt().toString() + "%",
+                    textColor = label, accent = accent, track = track
+                ) { v -> onChange(slot.copy(stabilization = v)) }
                 SettingSwitch(
                     name = stringResource(R.string.pen_settings_neon),
-                    checked = toolState.penNeon, accent = label, track = track
-                ) { onToolUpdate { s -> s.copy(penNeon = it) } }
-                if (toolState.penNeon) {
+                    checked = neon, accent = label, track = track
+                ) { v -> onChange(slot.copy(neon = v)) }
+                if (neon) {
                     SettingSlider(
                         name = stringResource(R.string.pen_settings_neon_strength),
-                        value = toolState.penNeonStrength,
+                        value = neonStrength,
                         range = 0f..1f,
-                        label = (toolState.penNeonStrength * 100f).roundToInt().toString() + "%",
+                        label = (neonStrength * 100f).roundToInt().toString() + "%",
                         textColor = label, accent = accent, track = track
-                    ) { onToolUpdate { s -> s.copy(penNeonStrength = it) } }
+                    ) { v -> onChange(slot.copy(neonStrength = v)) }
                 }
                 SettingSlider(
                     name = stringResource(R.string.pen_settings_scale),
-                    value = toolState.penScale,
+                    value = scale,
                     range = 0.5f..2.5f,
-                    label = String.format(Locale.US, "%.1f", toolState.penScale) + "x",
+                    label = String.format(Locale.US, "%.1f", scale) + "x",
                     textColor = label, accent = accent, track = track
-                ) { onToolUpdate { s -> s.copy(penScale = it) } }
+                ) { v -> onChange(slot.copy(scale = v)) }
             }
 
             ToolMode.HIGHLIGHTER -> {
                 SettingSlider(
-                    name = stringResource(R.string.highlighter_settings_intensity),
-                    value = toolState.highlighterIntensity,
-                    range = 0.1f..1f,
-                    label = (toolState.highlighterIntensity * 100f).roundToInt().toString() + "%",
+                    name = stringResource(R.string.pen_settings_opacity),
+                    value = alpha,
+                    range = 0.15f..1f,
+                    label = (alpha * 100f).roundToInt().toString() + "%",
                     textColor = label, accent = accent, track = track
-                ) { onToolUpdate { s -> s.copy(highlighterIntensity = it) } }
+                ) { v ->
+                    val a = (v * 255f).roundToInt().coerceIn(1, 255)
+                    onChange(slot.copy(colorArgb = (a shl 24) or (slot.colorArgb and 0xFFFFFF)))
+                }
+                SettingSlider(
+                    name = stringResource(R.string.highlighter_settings_intensity),
+                    value = intensity,
+                    range = 0.1f..1f,
+                    label = (intensity * 100f).roundToInt().toString() + "%",
+                    textColor = label, accent = accent, track = track
+                ) { v -> onChange(slot.copy(intensity = v)) }
                 SettingSwitch(
                     name = stringResource(R.string.highlighter_settings_straight),
-                    checked = toolState.highlighterStraight, accent = label, track = track
-                ) { onToolUpdate { s -> s.copy(highlighterStraight = it) } }
+                    checked = slot.straight ?: toolState.highlighterStraight, accent = label, track = track
+                ) { v -> onChange(slot.copy(straight = v)) }
                 SettingSwitch(
                     name = stringResource(R.string.highlighter_settings_inverse),
-                    checked = toolState.highlighterInverse, accent = label, track = track
-                ) { onToolUpdate { s -> s.copy(highlighterInverse = it) } }
+                    checked = slot.inverse ?: toolState.highlighterInverse, accent = label, track = track
+                ) { v -> onChange(slot.copy(inverse = v)) }
                 SettingSwitch(
                     name = stringResource(R.string.highlighter_settings_zoom_lock),
-                    checked = toolState.highlighterZoomLock, accent = label, track = track
-                ) { onToolUpdate { s -> s.copy(highlighterZoomLock = it) } }
+                    checked = slot.zoomLock ?: toolState.highlighterZoomLock, accent = label, track = track
+                ) { v -> onChange(slot.copy(zoomLock = v)) }
                 SettingSlider(
                     name = stringResource(R.string.highlighter_settings_stabilization),
-                    value = toolState.penStabilization,
+                    value = stabilization,
                     range = 0f..0.9f,
-                    label = (toolState.penStabilization * 100f).roundToInt().toString() + "%",
+                    label = (stabilization * 100f).roundToInt().toString() + "%",
                     textColor = label, accent = accent, track = track
-                ) { onToolUpdate { s -> s.copy(penStabilization = it) } }
+                ) { v -> onChange(slot.copy(stabilization = v)) }
             }
 
             ToolMode.ERASER -> {
@@ -128,7 +144,7 @@ internal fun ToolSettingsSection(
                 SettingSwitch(
                     name = stringResource(R.string.tape_striped),
                     checked = toolState.tapeStriped, accent = label, track = track
-                ) { onToolUpdate { s -> s.copy(tapeStriped = it) } }
+                ) { on -> onToolUpdate { s -> s.copy(tapeStriped = on) } }
             }
 
             else -> Text(

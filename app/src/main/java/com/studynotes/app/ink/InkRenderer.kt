@@ -341,8 +341,11 @@ class InkRenderer {
         val widthPx = max(0.5f, s.width * pageW / 1000f)
         // The neon look is a near-white core with the pen's own colour glowing around it, so the
         // ink stays readable on paper while the halo carries the colour.
+        // Only the pen glows. The highlighter is a flat band and is excluded here as well as where
+        // the stroke is created, so an old stroke can never pick a halo up.
+        val neonOn = s.neon && s.tool != PenType.HIGHLIGHTER
         val strength = s.neonStrength.coerceIn(0f, 1f)
-        if (s.neon) {
+        if (neonOn) {
             // A finished stroke reuses its rendered halo; the stroke being drawn right now, which
             // changes every frame, is the only one that blurs directly.
             if (useCache) drawCachedHalo(canvas, s, built, widthPx, color, strength)
@@ -353,20 +356,20 @@ class InkRenderer {
             val layered = colorOverride == null && built.extra != null && Color.alpha(color) < 255
             val saved = if (layered) canvas.saveLayerAlpha(0f, 0f, pageW, pageH, Color.alpha(color)) else -1
             // The body is the ink lifted a little toward white, so the tube reads as lit.
-            val body = if (s.neon) lighten(color, NEON_BODY_LIGHTEN) else color
+            val body = if (neonOn) lighten(color, NEON_BODY_LIGHTEN) else color
             fillPaint.color = if (layered) body or (0xFF shl 24) else body
             canvas.drawPath(built.path, fillPaint)
             built.extra?.let { canvas.drawPath(it, fillPaint) }
             if (layered) canvas.restoreToCount(saved)
         } else {
-            strokePaint.color = if (s.neon) lighten(color, NEON_BODY_LIGHTEN) else color
+            strokePaint.color = if (neonOn) lighten(color, NEON_BODY_LIGHTEN) else color
             strokePaint.strokeWidth = widthPx
             strokePaint.strokeCap = Paint.Cap.ROUND
             canvas.drawPath(built.path, strokePaint)
         }
         // The white core: a thin bright line down the middle of the coloured tube, so the edges keep
         // the ink's own colour and the middle reads as a lit tube.
-        if (s.neon) {
+        if (neonOn) {
             strokePaint.color = Color.WHITE
             strokePaint.strokeWidth = max(1f, widthPx * NEON_CORE_SCALE)
             strokePaint.strokeCap = Paint.Cap.ROUND

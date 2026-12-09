@@ -12,6 +12,7 @@ import com.google.gson.reflect.TypeToken
 import com.studynotes.app.data.model.QuickSlot
 import com.studynotes.app.data.model.ToolbarEdge
 import com.studynotes.app.data.model.defaultQuickSlots
+import com.studynotes.app.data.model.filledFrom
 import com.studynotes.app.data.model.defaultPalettes
 import com.studynotes.app.data.model.MAX_QUICK_SLOTS
 import com.studynotes.app.data.model.defaultSizePresets
@@ -73,7 +74,13 @@ class SettingsRepository(context: Context) {
         val parsed = prefs[Keys.QUICK_SLOTS]?.let { json ->
             runCatching { gson.fromJson(json, Array<QuickSlot>::class.java)?.toList() }.getOrNull()
         }
-        if (parsed != null && parsed.size in 1..MAX_QUICK_SLOTS) parsed else defaultQuickSlots()
+        // Settings used to belong to the tool, not to the slot. A slot saved before that still has
+        // them empty, so it starts from the tool-wide values it was following until now.
+        val current = prefs[Keys.TOOL_STATE]?.let { json ->
+            runCatching { gson.fromJson(json, SavedToolSettings::class.java)?.toToolState() }.getOrNull()
+        } ?: ToolState()
+        val slots = if (parsed != null && parsed.size in 1..MAX_QUICK_SLOTS) parsed else defaultQuickSlots()
+        slots.map { it.filledFrom(current) }
     }.distinctUntilChanged()
 
     /** Position of the quick-tools bar as fractions (0..1) of the free screen area. */

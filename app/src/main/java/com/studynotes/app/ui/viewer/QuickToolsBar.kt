@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -199,9 +200,9 @@ fun QuickSlotDialog(
     onDelete: (() -> Unit)? = null,
     anchor: Rect? = null
 ) {
-    var tool by remember { mutableStateOf(slot.tool) }
-    var color by remember { mutableIntStateOf(slot.colorArgb) }
-    var size by remember { mutableFloatStateOf(slot.size) }
+    // The whole slot is the draft: its tool, colour, size and every setting it owns. Nothing here
+    // reaches the tool itself until the slot is saved and then tapped.
+    var draft by remember { mutableStateOf(slot) }
     var settingsOpen by remember { mutableStateOf(false) }
     val paletteState = LocalPalettes.current
     val recentState = LocalRecentColors.current
@@ -210,34 +211,41 @@ fun QuickSlotDialog(
         paletteKeyFor(t)?.let { key -> paletteState.values[key] }
 
     fun choose(newTool: ToolMode) {
-        tool = newTool
+        var next = draft.copy(tool = newTool)
         colorsOf(newTool)?.let { colors ->
-            if (colors.none { (it and 0xFFFFFF) == (color and 0xFFFFFF) }) {
-                color = colors.first()
+            if (colors.none { (it and 0xFFFFFF) == (draft.colorArgb and 0xFFFFFF) }) {
+                next = next.copy(colorArgb = colors.first())
             }
         }
         sizeRangeFor(newTool)?.let { range ->
-            if (size !in range) size = (range.start + range.endInclusive) / 2f
+            if (draft.size !in range) next = next.copy(size = (range.start + range.endInclusive) / 2f)
         }
+        draft = next
     }
 
-    val paletteKey = paletteKeyFor(tool)
-    val palette = colorsOf(tool)
-    val sizeRange = sizeRangeFor(tool)
-    val opacityTool = hasOpacity(tool)
-    val alpha = ((color ushr 24) and 0xFF) / 255f
+    val paletteKey = paletteKeyFor(draft.tool)
+    val sizeRange = sizeRangeFor(draft.tool)
+    val opacityTool = hasOpacity(draft.tool)
+    val alpha = ((draft.colorArgb ushr 24) and 0xFF).let { if (it == 0) 255 else it } / 255f
 
     // Same as the Save button. Also used when the dialog is closed by tapping outside or Back.
     val saveAndClose = {
-        if (paletteKey != null && (color and 0xFFFFFF) != (slot.colorArgb and 0xFFFFFF)) recentState.add(color)
-        onSave(QuickSlot(tool, color, size))
+        if (paletteKey != null && (draft.colorArgb and 0xFFFFFF) != (slot.colorArgb and 0xFFFFFF)) {
+            recentState.add(draft.colorArgb)
+        }
+        onSave(draft)
     }
+
+    // A share of the screen rather than a fixed width: on a narrow display a fixed 372dp leaves no
+    // room beside the bar, and the panel reads as glued to the edge.
+    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
+    val panelWidth = minOf(372.dp, screenWidth * 0.72f)
 
     // Beside the bar, not over it, with a pointer aimed at the tool that was held down.
     GlassPopup(anchor = anchor, gap = 5.dp, beside = true, onDismiss = saveAndClose) {
         FrostedPanel(
             modifier = Modifier
-                .width(372.dp)
+                .width(panelWidth)
                 .heightIn(max = if (settingsOpen) 560.dp else 470.dp),
             contentPadding = 16.dp,
             horizontalAlignment = Alignment.CenterHorizontally
@@ -260,11 +268,11 @@ fun QuickSlotDialog(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     ToolMode.entries.forEach { mode ->
-                        val selected = mode == tool
+                        val selected = mode == draft.tool
                         Box(
                             modifier = Modifier
                                 .size(42.dp)
@@ -283,51 +291,48 @@ fun QuickSlotDialog(
                         }
                     }
                 }
-                if (paletteKey != null && palette != null) {
-                    if (tool == ToolMode.HIGHLIGHTER) {
-                        // The highlighter has its own palette: vivid colors only.
-                        VividColorGrid(selectedRgb = color and 0xFFFFFF) { argb ->
-                            color = ((if (opacityTool) (alpha * 255f).roundToInt().coerceIn(1, 255) else 255) shl 24) or (argb and 0xFFFFFF)
-                        }
-                    } else {
-                        FullColorGrid(selectedRgb = color and 0xFFFFFF) { argb ->
-                            color = ((if (opacityTool) (alpha * 255f).roundToInt().coerceIn(1, 255) else 255) shl 24) or (argb and 0xFFFFFF)
-                        }
-                        BasicColorsRow(selectedRgb = color and 0xFFFFFF) { argb ->
-                            color = ((if (opacityTool) (alpha * 255f).roundToInt().coerceIn(1, 255) else 255) shl 24) or (argb and 0xFFFFFF)
-                        }
-                    }
-                    RecentColorsRow(selectedRgb = color and 0xFFFFFF) { argb ->
-                        color = ((if (opacityTool) (alpha * 255f).roundToInt().coerceIn(1, 255) else 255) shl 24) or (argb and 0xFFFFFF)
+                if (paletteKey != null) {
+                    // The palette, with the spectrum beside it. The basic and recent rows belong to
+                    // the colour window, not here.
+                    ColorPickBlock(
+                        selectedRgb = draft.colorArgb and 0xFFFFFF,
+                        highlighter = draft.tool == ToolMode.HIGHLIGHTER
+                    ) { argb ->
+                        val keepAlpha = ((draft.colorArgb ushr 24) and 0xFF).let { if (it == 0) 255 else it }
+                        draft = draft.copy(colorArgb = (keepAlpha shl 24) or (argb and 0xFFFFFF))
                     }
                 }
                 if (sizeRange != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = stringResource(R.string.width_label) + ": " +
-                                if (sizeRange.endInclusive <= 30f) String.format("%.1f", size) else size.roundToInt().toString(),
+                                if (sizeRange.endInclusive <= 30f) String.format("%.1f", draft.size)
+                                else draft.size.roundToInt().toString(),
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         QuickStepperButton(minus = true) {
-                            size = (size - 1f).coerceAtLeast(sizeRange.start)
+                            draft = draft.copy(size = (draft.size - 1f).coerceAtLeast(sizeRange.start))
                         }
                         Slider(
-                            value = size.coerceIn(sizeRange.start, sizeRange.endInclusive),
-                            onValueChange = { size = it },
+                            value = draft.size.coerceIn(sizeRange.start, sizeRange.endInclusive),
+                            onValueChange = { draft = draft.copy(size = it) },
                             valueRange = sizeRange,
                             modifier = Modifier.weight(1f)
                         )
                         QuickStepperButton(minus = false) {
-                            size = (size + 1f).coerceAtMost(sizeRange.endInclusive)
+                            draft = draft.copy(size = (draft.size + 1f).coerceAtMost(sizeRange.endInclusive))
                         }
                     }
                 }
-                if (opacityTool) {
+                // The pen and the highlighter set their opacity inside the settings section, so the
+                // same control is not repeated out here. Only the text tool keeps it here.
+                if (opacityTool && !hasToolSettings(draft.tool)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -341,7 +346,7 @@ fun QuickSlotDialog(
                             Box(
                                 Modifier
                                     .matchParentSize()
-                                    .background(Color(color))
+                                    .background(Color(draft.colorArgb))
                             )
                         }
                         Text(
@@ -350,16 +355,18 @@ fun QuickSlotDialog(
                         )
                     }
                     Slider(
+                        modifier = Modifier.fillMaxWidth(),
                         value = alpha.coerceIn(0.1f, 1f),
                         onValueChange = { a ->
-                            color = ((a * 255f).roundToInt().coerceIn(1, 255) shl 24) or (color and 0xFFFFFF)
+                            val bytes = (a * 255f).roundToInt().coerceIn(1, 255)
+                            draft = draft.copy(colorArgb = (bytes shl 24) or (draft.colorArgb and 0xFFFFFF))
                         },
                         valueRange = 0.1f..1f
                     )
                 }
-                // The tool's own settings, opened in place: no need to leave the quick tools to tune
-                // the pen or the highlighter, and every tool keeps its own set.
-                if (hasToolSettings(tool)) Row(
+                // This slot's own settings, opened in place. They belong to the slot, not to the
+                // tool, so two pen slots can be set up differently.
+                if (hasToolSettings(draft.tool)) Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
@@ -368,7 +375,7 @@ fun QuickSlotDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = stringResource(settingsLabel(tool)),
+                        text = stringResource(settingsLabel(draft.tool)),
                         style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.weight(1f)
                     )
@@ -379,8 +386,13 @@ fun QuickSlotDialog(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                if (settingsOpen && hasToolSettings(tool)) {
-                    ToolSettingsSection(tool = tool, toolState = toolState, onToolUpdate = onToolUpdate)
+                if (settingsOpen && hasToolSettings(draft.tool)) {
+                    ToolSettingsSection(
+                        slot = draft,
+                        toolState = toolState,
+                        onChange = { draft = it },
+                        onToolUpdate = onToolUpdate
+                    )
                 }
                 Text(
                     text = stringResource(R.string.quick_customize_hint),
@@ -391,7 +403,16 @@ fun QuickSlotDialog(
                 )
             }
             Spacer(Modifier.height(8.dp))
-            // Two rows: the long labels get their own line, so nothing is wrapped or cut off.
+            // Cancel and Save first, then the two slot actions on the very last row, so nothing sits
+            // above the content.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+                // Nothing is saved while editing; only Save or closing the panel outside saves.
+                TextButton(onClick = saveAndClose) { Text(stringResource(R.string.save)) }
+            }
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (onDelete != null) {
                     TextButton(onClick = onDelete) {
@@ -400,14 +421,6 @@ fun QuickSlotDialog(
                 }
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = { onSave(currentTool) }) { Text(stringResource(R.string.quick_use_current)) }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-                // Nothing is saved while editing; only Save or closing the panel outside saves.
-                TextButton(onClick = saveAndClose) { Text(stringResource(R.string.save)) }
             }
         }
     }

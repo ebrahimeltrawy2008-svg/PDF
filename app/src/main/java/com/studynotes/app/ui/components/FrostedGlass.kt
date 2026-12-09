@@ -17,6 +17,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -94,8 +95,10 @@ fun FrostedPanel(
         tailWidth = TAIL_WIDTH,
         tailHeight = TAIL_HEIGHT
     )
-    val tailPadStart = if (tail?.side == TailSide.Left) TAIL_WIDTH else 0.dp
-    val tailPadEnd = if (tail?.side == TailSide.Right) TAIL_WIDTH else 0.dp
+    // The tail sits on a physical edge, so the body's padding has to be physical too: start/end
+    // would swap sides in an Arabic layout and push the content away from the middle.
+    val tailPadLeft = if (tail?.side == TailSide.Left) TAIL_WIDTH else 0.dp
+    val tailPadRight = if (tail?.side == TailSide.Right) TAIL_WIDTH else 0.dp
     val tint = if (dark) Color(0x701A1820) else Color(0x7AFFFFFF)
     val rim = if (dark) Color(0x3DFFFFFF) else Color(0x66FFFFFF)
     val blurPx = with(LocalDensity.current) { BLUR.toPx() }
@@ -171,7 +174,7 @@ fun FrostedPanel(
         Column(
             modifier = Modifier
                 .padding(contentPadding)
-                .padding(start = tailPadStart, end = tailPadEnd),
+                .absolutePadding(left = tailPadLeft, right = tailPadRight),
             horizontalAlignment = horizontalAlignment,
             content = content
         )

@@ -295,3 +295,49 @@ internal fun ColorPanel(
         }
     }
 }
+
+/**
+ * The colour block of the quick-tool window: the palette, with a spectrum tab beside it. The basic
+ * and recent rows are left out here — this window sets one slot's own colour.
+ */
+@Composable
+internal fun ColorPickBlock(selectedRgb: Int, highlighter: Boolean, onPick: (Int) -> Unit) {
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val label = if (dark) Color(0xFFAFB5BE) else Color(0xFF5A6068)
+    var onSpectrum by remember { mutableStateOf(false) }
+    val startHsv = remember { hsvOf(selectedRgb) }
+    var hue by remember { mutableFloatStateOf(startHsv[0]) }
+    var saturation by remember { mutableFloatStateOf(startHsv[1]) }
+    var brightness by remember { mutableFloatStateOf(startHsv[2]) }
+
+    fun takeSpectrum(newHue: Float, newSaturation: Float, newBrightness: Float) {
+        hue = newHue
+        saturation = newSaturation
+        brightness = newBrightness
+        onPick(AndroidColor.HSVToColor(floatArrayOf(newHue, newSaturation, newBrightness)))
+    }
+
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth()) {
+            TabChip(stringResource(R.string.color_tab_swatches), !onSpectrum, label, Modifier.weight(1f)) {
+                onSpectrum = false
+            }
+            TabChip(stringResource(R.string.color_tab_spectrum), onSpectrum, label, Modifier.weight(1f)) {
+                onSpectrum = true
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        if (onSpectrum) {
+            SpectrumArea(hue = hue, saturation = saturation, value = brightness) { x, y ->
+                takeSpectrum(hue, x.coerceIn(0f, 1f), (1f - y).coerceIn(0f, 1f))
+            }
+            Spacer(Modifier.height(10.dp))
+            HueBar(hue = hue) { newHue ->
+                takeSpectrum(newHue, saturation.coerceAtLeast(0.15f), brightness.coerceAtLeast(0.15f))
+            }
+        } else {
+            val rows = if (highlighter) vividPaletteRows() else fullPaletteRows()
+            SwatchSquareGrid(rows = rows, columns = rows.first().size, selectedRgb = selectedRgb, onPick = onPick)
+        }
+    }
+}

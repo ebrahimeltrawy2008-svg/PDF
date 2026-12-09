@@ -826,8 +826,10 @@ class DocumentView @JvmOverloads constructor(
             else toolState.penWidth * toolState.penScale.coerceIn(0.4f, 3f),
             points = if (highlighter && toolState.highlighterStraight) straightPoints() else livePoints,
             highlighterInverse = highlighter && toolState.highlighterInverse,
-            neon = toolState.penNeon,
-            neonStrength = toolState.penNeonStrength
+            // The glow belongs to the pen. The highlighter is a band of colour on the page and never
+            // glows, whatever the pen's own setting says.
+            neon = !highlighter && toolState.penNeon,
+            neonStrength = if (highlighter) 0f else toolState.penNeonStrength
         )
     }
 
