@@ -288,7 +288,12 @@ private data class SavedToolSettings(
     val tapeStriped: Boolean? = null,
     val textColorArgb: Int? = null,
     val textSize: Float? = null,
-    val palmRejection: Boolean? = null
+    val palmRejection: Boolean? = null,
+    val penPressure: Boolean? = null,
+    val penSensitivity: Float? = null,
+    val penStabilization: Float? = null,
+    val penNeon: Boolean? = null,
+    val penScale: Float? = null
 ) {
     fun toToolState(): ToolState {
         val d = ToolState()
@@ -305,7 +310,12 @@ private data class SavedToolSettings(
             tapeStriped = tapeStriped ?: d.tapeStriped,
             textColorArgb = textColorArgb ?: d.textColorArgb,
             textSize = textSize ?: d.textSize,
-            palmRejection = palmRejection ?: d.palmRejection
+            palmRejection = palmRejection ?: d.palmRejection,
+            penPressure = penPressure ?: d.penPressure,
+            penSensitivity = penSensitivity ?: d.penSensitivity,
+            penStabilization = penStabilization ?: d.penStabilization,
+            penNeon = penNeon ?: d.penNeon,
+            penScale = penScale ?: d.penScale
         )
     }
 
@@ -323,7 +333,12 @@ private data class SavedToolSettings(
             tapeStriped = s.tapeStriped,
             textColorArgb = s.textColorArgb,
             textSize = s.textSize,
-            palmRejection = s.palmRejection
+            palmRejection = s.palmRejection,
+            penPressure = s.penPressure,
+            penSensitivity = s.penSensitivity,
+            penStabilization = s.penStabilization,
+            penNeon = s.penNeon,
+            penScale = s.penScale
         )
     }
 }

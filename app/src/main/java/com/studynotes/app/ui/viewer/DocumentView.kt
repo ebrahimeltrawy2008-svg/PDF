@@ -733,12 +733,12 @@ class DocumentView @JvmOverloads constructor(
         }
         ink.drawHighlighters(canvas, strokes, pageW, ph, liveHighlight)
         ink.drawTapes(canvas, tapes, pageW, ph, alphaOf)
-        ink.drawPens(canvas, strokes, pageW, ph)
+        ink.drawPens(canvas, strokes, pageW, ph, neon = toolState.penNeon)
         ink.drawTexts(canvas, texts, pageW, ph)
         if (toolState.mode == ToolMode.TEXT) ink.drawTextOutlines(canvas, texts, pageW, ph)
         if (mode == Mode.DRAW && drawPage == i) {
             if (activeTool == ToolMode.BALLPOINT || activeTool == ToolMode.FOUNTAIN) {
-                if (livePoints.isNotEmpty()) ink.drawLive(canvas, liveStroke(), pageW, ph)
+                if (livePoints.isNotEmpty()) ink.drawLive(canvas, liveStroke(), pageW, ph, neon = toolState.penNeon)
             } else if (activeTool == ToolMode.TAPE) {
                 liveTape?.let { ink.drawTapes(canvas, listOf(it), pageW, ph) { id -> if (dragTapeOrig != null) tapeAlpha(id) else 0.9f } }
             }
@@ -821,7 +821,8 @@ class DocumentView @JvmOverloads constructor(
             id = liveId,
             tool = tool,
             colorArgb = if (highlighter) toolState.highlighterColorArgb else toolState.penColorArgb,
-            width = if (highlighter) toolState.highlighterWidth else toolState.penWidth,
+            width = if (highlighter) toolState.highlighterWidth
+            else toolState.penWidth * toolState.penScale.coerceIn(0.4f, 3f),
             points = if (highlighter && toolState.highlighterStraight) straightPoints() else livePoints
         )
     }
@@ -1532,8 +1533,20 @@ class DocumentView @JvmOverloads constructor(
             val d = hypot(px - last.x * pageW, py - last.y * ph)
             if (d < MIN_POINT_DIST / zoom) return
         }
-        val p = if (drawingKind == Kind.STYLUS) pressure.coerceIn(0.05f, 1f) else 0.6f
-        livePoints.add(StrokePoint(px / pageW, py / ph, p, max(0L, time - liveStartTime)))
+        val raw = if (drawingKind == Kind.STYLUS) pressure.coerceIn(0.05f, 1f) else 0.6f
+        // Pressure off gives every point the same weight; sensitivity decides how far the press
+        // pulls the width away from that even line.
+        val sensitivity = toolState.penSensitivity.coerceIn(0f, 1f)
+        val p = if (!toolState.penPressure) 1f else 1f - (1f - raw) * sensitivity
+        // Stabilisation pulls the new point toward the previous one, so a shaky hand draws smoother.
+        var nx = px / pageW
+        var ny = py / ph
+        val smoothing = toolState.penStabilization.coerceIn(0f, 0.95f)
+        if (last != null && smoothing > 0f) {
+            nx = last.x + (nx - last.x) * (1f - smoothing)
+            ny = last.y + (ny - last.y) * (1f - smoothing)
+        }
+        livePoints.add(StrokePoint(nx, ny, p, max(0L, time - liveStartTime)))
     }
 
     /** Every touch is its own stroke, so separate letters are never joined by a line. */

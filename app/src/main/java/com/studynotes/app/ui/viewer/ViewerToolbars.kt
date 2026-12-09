@@ -106,6 +106,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.studynotes.app.ui.components.GlassPopup
 import com.studynotes.app.R
 import com.studynotes.app.data.model.EraserMode
 import com.studynotes.app.data.model.defaultSizePresets
@@ -268,7 +269,7 @@ private fun HorizontalBar(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ToolButtons(highlightedTool, onToolSelected)
+                    ToolButtons(highlightedTool, toolState, onToolUpdate, onToolSelected)
                 }
 
             }
@@ -368,7 +369,7 @@ private fun SingleRowBar(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ToolButtons(highlightedTool, onToolSelected)
+            ToolButtons(highlightedTool, toolState, onToolUpdate, onToolSelected)
         }
         Row(
             modifier = Modifier
@@ -463,7 +464,7 @@ private fun VerticalBar(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                ToolButtons(highlightedTool, onToolSelected)
+                ToolButtons(highlightedTool, toolState, onToolUpdate, onToolSelected)
             }
 
             Column(
@@ -585,15 +586,44 @@ private fun PageChip(text: String, onClick: () -> Unit) {
     }
 }
 
+/**
+ * The tool buttons. Holding the pen or the fountain pen opens the pen's own settings under that
+ * button, with the same glass as the colour window.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ToolButtons(highlightedTool: ToolMode, onToolSelected: (ToolMode) -> Unit) {
+private fun ToolButtons(
+    highlightedTool: ToolMode,
+    toolState: ToolState,
+    onToolUpdate: ((ToolState) -> ToolState) -> Unit,
+    onToolSelected: (ToolMode) -> Unit
+) {
+    val bounds = remember { mutableStateMapOf<ToolMode, Rect>() }
+    var penAnchor by remember { mutableStateOf<Rect?>(null) }
     ToolMode.entries.forEach { mode ->
+        val hasSettings = mode == ToolMode.BALLPOINT || mode == ToolMode.FOUNTAIN
         ToolIconButton(
             icon = toolIcon(mode),
             description = stringResource(toolLabel(mode)),
             selected = mode == highlightedTool,
-            onClick = { onToolSelected(mode) }
+            onClick = { onToolSelected(mode) },
+            onLongClick = if (hasSettings) {
+                {
+                    onToolSelected(mode)
+                    penAnchor = bounds[mode]
+                }
+            } else null,
+            onBounds = { bounds[mode] = it }
         )
+    }
+    penAnchor?.let { anchor ->
+        GlassPopup(anchor = anchor, onDismiss = { penAnchor = null }) {
+            PenSettingsPanel(
+                toolState = toolState,
+                onToolUpdate = onToolUpdate,
+                onDismiss = { penAnchor = null }
+            )
+        }
     }
 }
 
@@ -696,8 +726,16 @@ private fun MiniIconButton(onClick: () -> Unit, enabled: Boolean = true, content
     IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(sz(38, 34))) { content() }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ToolIconButton(icon: ImageVector, description: String, selected: Boolean, onClick: () -> Unit) {
+private fun ToolIconButton(
+    icon: ImageVector,
+    description: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    onBounds: ((Rect) -> Unit)? = null
+) {
     val container by animateColorAsState(
         targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
         label = "toolBackground"
@@ -709,9 +747,10 @@ private fun ToolIconButton(icon: ImageVector, description: String, selected: Boo
     Box(
         modifier = Modifier
             .size(sz(38, 34))
+            .then(if (onBounds != null) Modifier.onGloballyPositioned { onBounds(it.boundsInWindow()) } else Modifier)
             .clip(RoundedCornerShape(14.dp))
             .background(container)
-            .clickable(onClick = onClick),
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(imageVector = icon, contentDescription = description, tint = tint, modifier = Modifier.size(sz(21, 19)))

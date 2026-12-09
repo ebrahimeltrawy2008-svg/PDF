@@ -43,6 +43,12 @@ class InkRenderer {
         strokeCap = Paint.Cap.BUTT
     }
     private val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+        maskFilter = android.graphics.BlurMaskFilter(8f, android.graphics.BlurMaskFilter.Blur.NORMAL)
+    }
     private val rect = RectF()
     /**
      * Multiply blend: the highlight color darkens the page under it, so black text stays black.
@@ -217,12 +223,12 @@ class InkRenderer {
         return ColorUtils.blendARGB(Color.WHITE, solid, alpha / 255f)
     }
 
-    fun drawPens(canvas: Canvas, strokes: List<StrokeData>, pageW: Float, pageH: Float) {
-        for (s in strokes) if (s.tool != PenType.HIGHLIGHTER) drawStroke(canvas, s, pageW, pageH, true)
+    fun drawPens(canvas: Canvas, strokes: List<StrokeData>, pageW: Float, pageH: Float, neon: Boolean = false) {
+        for (s in strokes) if (s.tool != PenType.HIGHLIGHTER) drawStroke(canvas, s, pageW, pageH, true, neon = neon)
     }
 
-    fun drawLive(canvas: Canvas, stroke: StrokeData, pageW: Float, pageH: Float) {
-        drawStroke(canvas, stroke, pageW, pageH, false)
+    fun drawLive(canvas: Canvas, stroke: StrokeData, pageW: Float, pageH: Float, neon: Boolean = false) {
+        drawStroke(canvas, stroke, pageW, pageH, false, neon = neon)
     }
 
     fun drawTapes(
@@ -279,7 +285,8 @@ class InkRenderer {
         pageW: Float,
         pageH: Float,
         useCache: Boolean,
-        colorOverride: Int? = null
+        colorOverride: Int? = null,
+        neon: Boolean = false
     ) {
         if (s.points.isEmpty()) return
         val built = if (useCache) {
@@ -289,6 +296,14 @@ class InkRenderer {
             build(s, pageW, pageH)
         }
         val color = colorOverride ?: colorFor(s)
+        if (neon) {
+            // The glow is the same shape, wider and soft, laid under the stroke itself.
+            glowPaint.color = color
+            glowPaint.alpha = 110
+            glowPaint.strokeWidth = max(1f, s.width * pageW / 1000f) * 2.4f
+            canvas.drawPath(built.path, glowPaint)
+            built.extra?.let { canvas.drawPath(it, glowPaint) }
+        }
         if (built.filled) {
             // A translucent fountain stroke is two shapes (body and round ends); blend them as one.
             val layered = colorOverride == null && built.extra != null && Color.alpha(color) < 255

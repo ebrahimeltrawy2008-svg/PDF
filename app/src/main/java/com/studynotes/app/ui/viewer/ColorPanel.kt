@@ -1,6 +1,5 @@
 package com.studynotes.app.ui.viewer
 
-import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -8,8 +7,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,7 +17,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -46,6 +42,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -54,46 +51,11 @@ import com.studynotes.app.R
 import com.studynotes.app.ui.components.FrostedPanel
 import kotlin.math.roundToInt
 
-/** Text on the dark glass. */
-private val PanelLabel = Color(0xFFAFB5BE)
-
 /** The seven stops of the hue bar, one every 60 degrees, wrapping back to red. */
 private val hueStops = listOf(0f, 60f, 120f, 180f, 240f, 300f, 360f).map { Color.hsv(it % 360f, 1f, 1f) }
 
 private fun hsvOf(rgb: Int): FloatArray =
     FloatArray(3).also { AndroidColor.colorToHSV(0xFF000000.toInt() or (rgb and 0xFFFFFF), it) }
-
-/** A round colour dot, outlined while it is the current colour. */
-@Composable
-private fun SwatchDot(argb: Int, selected: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(26.dp)
-            .clip(CircleShape)
-            .background(Color(argb or (0xFF shl 24)))
-            .border(
-                width = if (selected) 3.dp else 1.dp,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                shape = CircleShape
-            )
-            .clickable(onClick = onClick)
-    )
-}
-
-/** The palette's own colours as one scrolling row of dots. */
-@Composable
-private fun PaletteDotRow(colors: List<Int>, selectedRgb: Int, onPick: (Int) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        colors.forEach { argb ->
-            SwatchDot(argb = argb, selected = (argb and 0xFFFFFF) == selectedRgb) { onPick(argb) }
-        }
-    }
-}
 
 /** Square swatches joined into one grid: no gaps inside, one rounded outline around it all. */
 @Composable
@@ -199,37 +161,36 @@ private fun HueBar(hue: Float, onHue: (Float) -> Unit) {
 
 /** One of the two tabs at the top of the panel. */
 @Composable
-private fun TabChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun TabChip(
+    label: String,
+    selected: Boolean,
+    textColor: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
     Box(
         modifier = modifier
             .height(32.dp)
             .clip(RoundedCornerShape(11.dp))
-            .background(
-                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)
-                else Color.Transparent
-            )
+            .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.92f) else Color.Transparent)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
-            color = if (selected) MaterialTheme.colorScheme.onPrimary else PanelLabel
+            color = if (selected) MaterialTheme.colorScheme.onPrimary else textColor
         )
     }
 }
 
 /**
- * The colour window: a Swatches tab with the tool's own palette and the full grid, a Spectrum tab
- * with saturation/brightness and a hue strip, the current colour as a sample, and the eyedropper.
- * Every change is applied right away through [onPick]; [onDone] saves the colour as a recent one.
+ * The colour window: a Swatches tab with the full palette, a Spectrum tab with saturation,
+ * brightness and a hue strip, the current colour as a sample, and the eyedropper. Every change is
+ * applied right away through [onPick]; [onDone] saves the colour as a recent one.
  */
 @Composable
 internal fun ColorPanel(
-    palette: List<Int>,
-    backdrop: Bitmap? = null,
-    backdropX: Int = 0,
-    backdropY: Int = 0,
     current: Int,
     opacity: Boolean,
     highlighter: Boolean,
@@ -237,6 +198,9 @@ internal fun ColorPanel(
     onEyedropper: () -> Unit,
     onDone: () -> Unit
 ) {
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val label = if (dark) Color(0xFFAFB5BE) else Color(0xFF5A6068)
+    val strong = if (dark) Color(0xFFE8EBF0) else Color(0xFF1F2328)
     val startRgb = current and 0xFFFFFF
     var rgb by remember { mutableIntStateOf(startRgb) }
     val startHsv = remember { hsvOf(startRgb) }
@@ -278,20 +242,13 @@ internal fun ColorPanel(
         emit()
     }
 
-    FrostedPanel(
-        modifier = Modifier.width(296.dp),
-        backdrop = backdrop,
-        backdropX = backdropX,
-        backdropY = backdropY,
-        tint = Color(0xC4161A20),
-        contentPadding = 12.dp
-    ) {
+    FrostedPanel(modifier = Modifier.width(296.dp), contentPadding = 12.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(modifier = Modifier.weight(1f)) {
-                TabChip(stringResource(R.string.color_tab_swatches), !onSpectrum, Modifier.weight(1f)) {
+                TabChip(stringResource(R.string.color_tab_swatches), !onSpectrum, label, Modifier.weight(1f)) {
                     onSpectrum = false
                 }
-                TabChip(stringResource(R.string.color_tab_spectrum), onSpectrum, Modifier.weight(1f)) {
+                TabChip(stringResource(R.string.color_tab_spectrum), onSpectrum, label, Modifier.weight(1f)) {
                     onSpectrum = true
                 }
             }
@@ -299,7 +256,7 @@ internal fun ColorPanel(
                 Icon(
                     imageVector = Icons.Rounded.Colorize,
                     contentDescription = stringResource(R.string.color_eyedropper),
-                    tint = PanelLabel,
+                    tint = label,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -316,12 +273,8 @@ internal fun ColorPanel(
                 takeSpectrum(newHue, saturation.coerceAtLeast(0.15f), brightness.coerceAtLeast(0.15f))
             }
         } else {
-            if (palette.isNotEmpty()) {
-                PaletteDotRow(colors = palette, selectedRgb = rgb) { takeRgb(it) }
-                Spacer(Modifier.height(10.dp))
-            }
             val rows = if (highlighter) vividPaletteRows() else fullPaletteRows()
-            val columns = if (highlighter) vividPaletteRows().first().size else fullPaletteRows().first().size
+            val columns = rows.first().size
             SwatchSquareGrid(rows = rows, columns = columns, selectedRgb = rgb) { takeRgb(it) }
         }
 
@@ -347,20 +300,18 @@ internal fun ColorPanel(
                     colors = SliderDefaults.colors(
                         thumbColor = MaterialTheme.colorScheme.primary,
                         activeTrackColor = MaterialTheme.colorScheme.primary,
-                        inactiveTrackColor = Color(0x33FFFFFF)
+                        inactiveTrackColor = if (dark) Color(0x33FFFFFF) else Color(0x33000000)
                     )
                 )
                 Text(
                     text = (alpha * 100f).roundToInt().toString() + "%",
                     style = MaterialTheme.typography.labelMedium,
-                    color = PanelLabel
+                    color = label
                 )
             } else {
                 Spacer(Modifier.weight(1f))
             }
-            TextButton(onClick = onDone) {
-                Text(stringResource(R.string.done), color = Color(0xFFE8EBF0))
-            }
+            TextButton(onClick = onDone) { Text(stringResource(R.string.done), color = strong) }
         }
     }
 }

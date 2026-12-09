@@ -1,6 +1,10 @@
 package com.studynotes.app.ui.components
 
 import android.graphics.Bitmap
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -10,19 +14,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -30,55 +36,68 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.max
 
-/** The blur strength, in pixels, of what sits behind the glass. */
-private const val BLUR_RADIUS = 26f
+/** How strongly what is behind the panel is blurred. */
+private val BLUR = 30.dp
 
-/** Below Android 12 the backdrop is blurred by shrinking it and drawing it back large. */
+/** Below Android 12 the backdrop is shrunk and drawn back large, which is a cheap blur. */
 private const val FALLBACK_SHRINK = 14
 
 /**
- * A frosted glass panel: what is behind it is really blurred, not only darkened.
+ * A frosted glass panel: what is behind it is really blurred, then tinted.
  *
- * The blur is done once, when the panel opens: [backdrop] is a picture of the screen taken at that
- * moment, and it is drawn under the panel and blurred as a whole. Nothing is re-blurred while the
- * panel is open, so moving a slider costs nothing. Android 12 and newer blurs it on the GPU;
- * older versions shrink the picture and stretch it back, which is a close, cheap stand-in.
+ * The blur happens once, when the panel opens. [backdrop] (or the one the surrounding [GlassPopup]
+ * took) is a picture of the screen from that moment; it is drawn under the panel and blurred as a
+ * whole, so dragging a slider costs nothing. Two looks: dark glass over a dark app, light glass over
+ * the paper theme. Android 12 and newer blurs on the GPU and lifts the colours a little; older
+ * versions shrink the picture and stretch it back.
  */
 @Composable
 fun FrostedPanel(
     modifier: Modifier = Modifier,
-    backdrop: Bitmap? = null,
-    backdropX: Int = 0,
-    backdropY: Int = 0,
+    backdrop: GlassBackdrop? = null,
     shape: Shape = RoundedCornerShape(26.dp),
-    tint: Color = Color(0xC4161A20),
     shadowElevation: Dp = 20.dp,
     contentPadding: Dp = 14.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    // Where this window sits on the screen, so the picture lines up with what is behind the panel.
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val shot = backdrop ?: LocalGlassBackdrop.current
+    val tint = if (dark) Color(0x9C1A1820) else Color(0xA8FFFFFF)
+    val rim = if (dark) Color(0x3DFFFFFF) else Color(0x66FFFFFF)
+    val blurPx = with(LocalDensity.current) { BLUR.toPx() }
     val hostView = LocalView.current
     val location = remember(hostView) {
         val point = IntArray(2)
         runCatching { hostView.rootView.getLocationOnScreen(point) }
         point
     }
-    val image = remember(backdrop) { backdrop?.asImageBitmap() }
-    val shown = remember(backdrop) {
-        when {
-            backdrop == null -> null
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> backdrop
-            else -> runCatching {
-                Bitmap.createScaledBitmap(
-                    backdrop,
-                    max(1, backdrop.width / FALLBACK_SHRINK),
-                    max(1, backdrop.height / FALLBACK_SHRINK),
-                    true
-                )
-            }.getOrDefault(backdrop)
+    val bitmap = shot?.bitmap
+    val effect = remember(blurPx, dark) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Colours are lifted before the blur so the glass does not read as flat grey.
+            val saturation = ColorMatrix().apply { setSaturation(if (dark) 1.3f else 1.15f) }
+            val lift = RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(saturation))
+            val blur = RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
+            RenderEffect.createChainEffect(lift, blur).asComposeRenderEffect()
+        } else {
+            null
         }
     }
-    val shownImage = remember(shown) { shown?.asImageBitmap() }
+    val shrunk = remember(bitmap) {
+        when {
+            bitmap == null -> null
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> bitmap
+            else -> runCatching {
+                Bitmap.createScaledBitmap(
+                    bitmap,
+                    max(1, bitmap.width / FALLBACK_SHRINK),
+                    max(1, bitmap.height / FALLBACK_SHRINK),
+                    true
+                )
+            }.getOrDefault(bitmap)
+        }
+    }
+    val image = remember(shrunk) { shrunk?.asImageBitmap() }
 
     Box(
         modifier = modifier
@@ -86,35 +105,29 @@ fun FrostedPanel(
                 elevation = shadowElevation,
                 shape = shape,
                 clip = false,
-                ambientColor = Color.Black.copy(alpha = 0.2f),
-                spotColor = Color.Black.copy(alpha = 0.26f)
+                ambientColor = Color.Black.copy(alpha = if (dark) 0.25f else 0.14f),
+                spotColor = Color.Black.copy(alpha = if (dark) 0.3f else 0.18f)
             )
             .clip(shape)
     ) {
-        if (image != null && shownImage != null) {
+        if (bitmap != null && image != null && shot != null) {
             Canvas(
                 modifier = Modifier
                     .matchParentSize()
-                    .graphicsLayer {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            renderEffect = BlurEffect(BLUR_RADIUS, BLUR_RADIUS, TileMode.Clamp)
-                        }
-                    }
+                    .graphicsLayer { renderEffect = effect }
             ) {
                 drawImage(
-                    image = shownImage,
+                    image = image,
                     srcOffset = IntOffset.Zero,
-                    srcSize = IntSize(shownImage.width, shownImage.height),
-                    dstOffset = IntOffset(backdropX - location[0], backdropY - location[1]),
-                    dstSize = IntSize(image.width, image.height),
+                    srcSize = IntSize(image.width, image.height),
+                    dstOffset = IntOffset(shot.x - location[0], shot.y - location[1]),
+                    dstSize = IntSize(bitmap.width, bitmap.height),
                     filterQuality = FilterQuality.Low
                 )
             }
         }
-        // The glass itself: a dark sheet over the blurred picture.
         Box(Modifier.matchParentSize().background(tint))
-        // The light catching the edge.
-        Box(Modifier.matchParentSize().border(1.dp, Color(0x33FFFFFF), shape))
+        Box(Modifier.matchParentSize().border(1.dp, rim, shape))
         Column(modifier = Modifier.padding(contentPadding), content = content)
     }
 }

@@ -113,5 +113,15 @@ data class ToolState(
     val palmRejection: Boolean = true,
     val zoomLocked: Boolean = false,
     val quickBarVisible: Boolean = true,
-    val tabsVisible: Boolean = true
+    val tabsVisible: Boolean = true,
+    /** Whether the stylus press changes how thick the stroke is. */
+    val penPressure: Boolean = true,
+    /** How strongly the press changes the width, 0 = flat, 1 = full range. */
+    val penSensitivity: Float = 0.65f,
+    /** How much the stroke is smoothed while drawing, 0 = raw, 0.95 = very smooth. */
+    val penStabilization: Float = 0.25f,
+    /** A soft glow around the stroke. */
+    val penNeon: Boolean = false,
+    /** Multiplies the pen width, so the same slider covers fine and heavy writing. */
+    val penScale: Float = 1f
 )

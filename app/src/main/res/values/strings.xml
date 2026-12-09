@@ -250,5 +250,14 @@
     <string name="color_tab_swatches">Swatches</string>
     <string name="color_tab_spectrum">Spectrum</string>
     <string name="color_eyedropper">Pick a colour from the page</string>
+    <string name="pen_settings_title">Pen</string>
+    <string name="pen_settings_colour">Colour</string>
+    <string name="pen_settings_width">Width</string>
+    <string name="pen_settings_pressure">Pressure</string>
+    <string name="pen_settings_sensitivity">Sensitivity</string>
+    <string name="pen_settings_stabilization">Stabilization</string>
+    <string name="pen_settings_opacity">Opacity</string>
+    <string name="pen_settings_neon">Neon</string>
+    <string name="pen_settings_scale">Scale</string>
 </resources>
 

@@ -1,6 +1,5 @@
 package com.studynotes.app.ui.viewer
 
-import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,19 +36,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
 import androidx.core.graphics.ColorUtils
 import com.studynotes.app.R
+import com.studynotes.app.ui.components.GlassPopup
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -202,8 +195,8 @@ internal fun RecentColorsRow(selectedRgb: Int, onPick: (Int) -> Unit) {
 /**
  * The colour window opened by a long press on a colour dot: the Swatches and Spectrum tabs, the
  * current colour as a sample, the eyedropper, and, for tools that have transparency, an opacity
- * slider. Every change is applied right away through [onPick]. It opens as a small frosted panel
- * under the toolbar's colour dots so the page text being written on stays visible.
+ * slider. Every change is applied right away through [onPick]. It opens as a glass panel centred
+ * under the dot that was held down, so it belongs to that colour and the page stays visible.
  * For highlighters a stored fully opaque value means "default highlighter strength".
  */
 @Composable
@@ -215,62 +208,21 @@ internal fun ColorShadePopup(
     onDismiss: () -> Unit,
     onPick: (Int) -> Unit,
     onDone: (Int) -> Unit = {},
-    palette: List<Int> = emptyList(),
     anchor: Rect? = null
 ) {
     var rgb by remember { mutableIntStateOf(current and 0xFFFFFF) }
     val eyedropper = LocalEyedropper.current
     // The tool keeps its own transparency when the colour comes from the page instead of the panel.
     val keepAlpha = ((current ushr 24) and 0xFF).let { if (it == 0) 255 else it }
-    // One picture of the screen, taken when the panel opens, is what the glass blurs behind it.
-    val hostView = LocalView.current
-    val backdropOrigin = remember { IntArray(2) }
-    val backdrop = remember {
-        runCatching {
-            val root = hostView.rootView
-            if (root.width <= 0 || root.height <= 0) null
-            else Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888).also { bitmap ->
-                root.draw(android.graphics.Canvas(bitmap))
-                root.getLocationOnScreen(backdropOrigin)
-            }
-        }.getOrNull()
-    }
-    // The panel opens right under the dot that was held down, so it belongs to that colour and
-    // never jumps around the screen. When the dot is low on the screen it opens above instead.
-    val placement = remember(anchor) {
-        object : PopupPositionProvider {
-            override fun calculatePosition(
-                anchorBounds: IntRect,
-                windowSize: IntSize,
-                layoutDirection: LayoutDirection,
-                popupContentSize: IntSize
-            ): IntOffset {
-                val margin = 10
-                val maxX = (windowSize.width - popupContentSize.width - margin).coerceAtLeast(margin)
-                if (anchor == null) return IntOffset(maxX, margin)
-                val x = anchor.left.roundToInt().coerceIn(margin, maxX)
-                val below = anchor.bottom.roundToInt() + 6
-                val above = anchor.top.roundToInt() - popupContentSize.height - 6
-                val y = if (below + popupContentSize.height <= windowSize.height - margin) below
-                else above.coerceAtLeast(margin)
-                return IntOffset(x, y)
-            }
-        }
-    }
-    Popup(
-        popupPositionProvider = placement,
-        properties = PopupProperties(focusable = true, dismissOnClickOutside = true, dismissOnBackPress = true),
-        onDismissRequest = {
+    GlassPopup(
+        anchor = anchor,
+        onDismiss = {
             // Tapping outside (or Back) saves, same as Done.
             onDone(rgb)
             onDismiss()
         }
     ) {
         ColorPanel(
-            palette = palette,
-            backdrop = backdrop,
-            backdropX = backdropOrigin[0],
-            backdropY = backdropOrigin[1],
             current = current,
             opacity = opacity,
             highlighter = highlighter,

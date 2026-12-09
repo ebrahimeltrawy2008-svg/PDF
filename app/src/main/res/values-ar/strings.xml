@@ -254,5 +254,14 @@
     <string name="color_tab_swatches">نماذج</string>
     <string name="color_tab_spectrum">طيف</string>
     <string name="color_eyedropper">التقاط لون من الصفحة</string>
+    <string name="pen_settings_title">القلم</string>
+    <string name="pen_settings_colour">اللون</string>
+    <string name="pen_settings_width">السُمك</string>
+    <string name="pen_settings_pressure">الضغط</string>
+    <string name="pen_settings_sensitivity">الحساسية</string>
+    <string name="pen_settings_stabilization">الثبات</string>
+    <string name="pen_settings_opacity">الشفافية</string>
+    <string name="pen_settings_neon">نيون</string>
+    <string name="pen_settings_scale">المقياس</string>
 </resources>
 
