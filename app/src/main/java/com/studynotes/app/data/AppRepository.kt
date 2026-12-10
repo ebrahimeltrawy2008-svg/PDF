@@ -269,14 +269,30 @@ class AppRepository(context: Context, db: AppDatabase) {
      * copied into the app's own storage first; the library entry then keeps working after a restart.
      * Opening the same file again reuses the existing entry.
      */
-    suspend fun importExternalPdf(uri: Uri, targetFolder: Long?): Result<DocumentEntity> = withContext(Dispatchers.IO) {
+    suspend fun importExternalPdf(
+        uri: Uri,
+        targetFolder: Long?,
+        hints: DocumentNaming.Hints? = null
+    ): Result<DocumentEntity> = withContext(Dispatchers.IO) {
         runCatching {
             val dir = openedDir().apply { mkdirs() }
             // The copy is named after the uri it came in on, so opening the same file a second time
             // finds the entry we already made instead of copying the whole PDF again.
             val target = File(dir, sourceKey(uri) + ".pdf")
             val targetUri = Uri.fromFile(target).toString()
-            documentDao.getAll().firstOrNull { it.uriString == targetUri }?.let { return@runCatching it }
+            val existing = documentDao.getAll().firstOrNull { it.uriString == targetUri }
+            if (existing != null) {
+                // A file imported before its name could be read keeps the number until it is shared
+                // again. A name that already reads like a real one is left exactly as the user saw it.
+                if (!DocumentNaming.isRealName(existing.title)) {
+                    val name = DocumentNaming.resolve(resolver, uri, queryDisplayName(uri), hints, target)
+                    if (DocumentNaming.isRealName(name) && name != existing.title) {
+                        documentDao.rename(existing.id, name)
+                        return@runCatching existing.copy(title = name)
+                    }
+                }
+                return@runCatching existing
+            }
 
             try {
                 val input = resolver.openInputStream(uri) ?: throw IllegalStateException("Unable to open PDF")
@@ -286,8 +302,9 @@ class AppRepository(context: Context, db: AppDatabase) {
                 }
                 if (pageCount <= 0) throw IllegalStateException("PDF has no pages")
 
-                val rawName = queryDisplayName(uri) ?: uri.lastPathSegment ?: "Untitled"
-                val title = rawName.removeSuffix(".pdf").removeSuffix(".PDF").ifBlank { "Untitled" }
+                // The provider often answers with a number. The sending app's own hints and the
+                // PDF's Title are tried before that number is accepted as the name.
+                val title = DocumentNaming.resolve(resolver, uri, queryDisplayName(uri), hints, target)
                 database.withTransaction {
                     // A deleted folder is no longer a valid destination. Check it together with insert.
                     val folderId = targetFolder?.takeIf { folderDao.getById(it) != null }

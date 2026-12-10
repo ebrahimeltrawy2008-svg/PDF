@@ -69,6 +69,8 @@ class MainActivity : ComponentActivity() {
             else -> null
         } ?: return
         val declaredType = intent.type
+        // Read the name the sending app put beside the file before the intent is consumed.
+        val nameHints = com.studynotes.app.data.DocumentNaming.Hints.from(intent)
         // Consume the intent so a rotation or recreation does not import the file twice.
         intent.action = null
         val app = application as StudyNotesApp
@@ -88,7 +90,7 @@ class MainActivity : ComponentActivity() {
                         Toast.makeText(this@MainActivity, R.string.toast_recording_failed, Toast.LENGTH_LONG).show()
                     }
             } else {
-                app.repository.importExternalPdf(uri, targetFolder)
+                app.repository.importExternalPdf(uri, targetFolder, nameHints)
                     .onSuccess { pendingDocumentId = it.id }
                     .onFailure {
                         Toast.makeText(this@MainActivity, "Can't open this PDF", Toast.LENGTH_LONG).show()
