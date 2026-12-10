@@ -27,6 +27,22 @@ object PageComposer {
         annotations: PageAnnotations?
     ): Bitmap? {
         val page = source.renderThumb(index, widthPx) ?: return null
+        return overlay(page, annotations)
+    }
+
+    internal suspend fun renderPreview(
+        context: Context, uri: android.net.Uri, ref: PageRef, widthPx: Int, annotations: PageAnnotations?
+    ): Bitmap? {
+        val source = PdfPageSource(context, uri)
+        val page = try {
+            source.renderPreview(ref, widthPx)
+        } finally {
+            source.close()
+        } ?: return null
+        return overlay(page, annotations)
+    }
+
+    private suspend fun overlay(page: Bitmap, annotations: PageAnnotations?): Bitmap {
         if (annotations == null || annotations.isEmpty) return page
         return withContext(Dispatchers.Default) {
             val target = if (page.isMutable) page else page.copy(Bitmap.Config.ARGB_8888, true) ?: return@withContext page

@@ -57,7 +57,7 @@ class HomeViewModel(
     private val settings: SettingsRepository
 ) : ViewModel() {
 
-    private val currentFolderId = MutableStateFlow<Long?>(null)
+    private val currentFolderId = MutableStateFlow(settings.lastLibraryFolder())
     private val query = MutableStateFlow("")
     private val importing = MutableStateFlow(false)
     private val eventChannel = Channel<HomeEvent>(Channel.BUFFERED)
@@ -112,7 +112,7 @@ class HomeViewModel(
         viewModelScope.launch {
             repository.observeAllFolders().collect { all ->
                 val id = currentFolderId.value
-                if (id != null && all.none { it.id == id }) currentFolderId.value = null
+                if (id != null && all.none { it.id == id }) openFolder(null)
             }
         }
     }
@@ -120,6 +120,7 @@ class HomeViewModel(
     fun openFolder(folderId: Long?) {
         query.value = ""
         currentFolderId.value = folderId
+        settings.rememberLibraryFolder(folderId)
     }
 
     /** Returns true if the back press was consumed. */
@@ -129,7 +130,7 @@ class HomeViewModel(
             return true
         }
         if (currentFolderId.value != null) {
-            currentFolderId.value = uiState.value.breadcrumbs.dropLast(1).lastOrNull()?.id
+            openFolder(uiState.value.breadcrumbs.dropLast(1).lastOrNull()?.id)
             return true
         }
         return false

@@ -72,6 +72,7 @@ class MainActivity : ComponentActivity() {
         // Consume the intent so a rotation or recreation does not import the file twice.
         intent.action = null
         val app = application as StudyNotesApp
+        val targetFolder = app.settings.lastLibraryFolder()
         ioScope.launch {
             val mime = declaredType ?: runCatching { contentResolver.getType(uri) }.getOrNull()
             if (mime?.startsWith("audio/") == true || mime == "application/ogg") {
@@ -87,7 +88,7 @@ class MainActivity : ComponentActivity() {
                         Toast.makeText(this@MainActivity, R.string.toast_recording_failed, Toast.LENGTH_LONG).show()
                     }
             } else {
-                app.repository.importExternalPdf(uri)
+                app.repository.importExternalPdf(uri, targetFolder)
                     .onSuccess { pendingDocumentId = it.id }
                     .onFailure {
                         Toast.makeText(this@MainActivity, "Can't open this PDF", Toast.LENGTH_LONG).show()

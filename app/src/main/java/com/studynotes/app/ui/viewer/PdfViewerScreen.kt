@@ -183,7 +183,10 @@ fun PdfViewerScreen(
     val edge by settings.toolbarEdge.collectAsStateWithLifecycle(initialValue = ToolbarEdge.TOP)
     val allowZoomOut by settings.allowZoomOut.collectAsStateWithLifecycle(initialValue = false)
 
-    var source by remember { mutableStateOf<PdfPageSource?>(null) }
+    var source by remember(documentId) { mutableStateOf<PdfPageSource?>(null) }
+    // Publish the count/token the source has actually applied, not the incoming Room row.
+    var appliedLayoutToken by remember(documentId) { mutableIntStateOf(0) }
+    var appliedPageCount by remember(documentId) { mutableIntStateOf(0) }
     var openFailed by remember { mutableStateOf(false) }
     var initialPage by remember { mutableIntStateOf(0) }
     var currentPage by remember { mutableIntStateOf(0) }
@@ -357,18 +360,21 @@ fun PdfViewerScreen(
         PdfSourceCache.setInUse(documentId)
         onDispose { PdfSourceCache.setInUse(null) }
     }
-    // Re-opening when the page arrangement changes is what makes a deleted, moved or inserted page
-    // show up straight away, on the page where the change happened.
+    // Change the open source in place. The reader and the panel switch together only once
+    // the source has installed the matching page order and sizes.
     LaunchedEffect(documentUri, pageLayout) {
         val uriString = documentUri ?: return@LaunchedEffect
-        initialPage = viewModel.pendingPage.value ?: viewModel.resolveInitialPage()
-        currentPage = initialPage
-        activePage = initialPage
-        selectedPages = emptySet()
-        viewModel.clearPendingPage()
+        val landing = viewModel.pendingPage.value ?: document?.lastOpenedPage ?: 0
         val s = PdfSourceCache.openIfNeeded(context, documentId, uriString, pageLayout)
         if (s != null) {
             viewModel.resetPages()
+            initialPage = landing.coerceIn(0, (s.pageCount - 1).coerceAtLeast(0))
+            currentPage = initialPage
+            activePage = initialPage
+            selectedPages = emptySet()
+            viewModel.clearPendingPage()
+            appliedLayoutToken = s.layoutVersion
+            appliedPageCount = s.pageCount
             source = s
             openFailed = false
         } else if (source == null || source?.isClosed == true) {
@@ -560,7 +566,7 @@ fun PdfViewerScreen(
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val canvasBackground = MaterialTheme.colorScheme.surfaceContainerHighest.toArgb()
     val pageTint = if (isDark) 0xFFE9E6DF.toInt() else 0xFFFFF9EC.toInt()
-    val pageCount = document?.pageCount ?: 0
+    val pageCount = appliedPageCount
     val activeState = pages[activePage]
     val verticalBar = edge == ToolbarEdge.LEFT || edge == ToolbarEdge.RIGHT
 
@@ -580,7 +586,7 @@ fun PdfViewerScreen(
             DrawingCanvas(
                 source = source,
                 initialPage = initialPage,
-                layoutToken = (pageLayout ?: "").hashCode(),
+                layoutToken = appliedLayoutToken,
                 pages = pages,
                 toolState = toolState,
                 allowZoomOut = allowZoomOut,
@@ -1188,8 +1194,8 @@ fun PdfViewerScreen(
                     selected = selectedPages,
                     expanded = pagesExpanded,
                     clipboardCount = clipboardCount,
-                    cacheKey = "$documentId:${pageLayout.hashCode()}:$pageCount",
-                    layoutToken = (pageLayout ?: "").hashCode(),
+                    cacheKey = "$documentId:$appliedLayoutToken:$pageCount",
+                    layoutToken = appliedLayoutToken,
                     thumbDirty = thumbDirty,
                     onPageAnnotations = { page -> viewModel.annotationsFor(page) },
                     onThumbDrawn = { page -> viewModel.clearThumbDirty(page) },
@@ -1327,7 +1333,7 @@ fun PdfViewerScreen(
                 val widthPt = if (landscape) longSide else shortSide
                 val heightPt = if (landscape) shortSide else longSide
                 scope.launch {
-                    val done = viewModel.insertStudyPageAt(at, style, widthPt, heightPt, paper, params)
+                    val done = viewModel.insertStudyPageAt(at, style, widthPt, heightPt, paper, params, source, docView?.baseRenderWidth ?: 0)
                     if (done) selectedPages = emptySet()
                     snackbarHostState.showSnackbar(
                         context.getString(if (done) R.string.pages_inserted_study else R.string.page_op_failed)

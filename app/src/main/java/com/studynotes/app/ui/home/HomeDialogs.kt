@@ -47,6 +47,12 @@ import androidx.compose.ui.unit.dp
 import com.studynotes.app.R
 import com.studynotes.app.data.local.entity.FolderEntity
 import com.studynotes.app.ui.theme.FolderPalette
+import com.studynotes.app.ui.components.GlassAlertDialog
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.luminance
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -61,7 +67,7 @@ fun FolderEditDialog(
     var name by remember { mutableStateOf(initialName) }
     var color by remember { mutableIntStateOf(initialColor) }
 
-    AlertDialog(
+    GlassAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -82,7 +88,8 @@ fun FolderEditDialog(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    FolderPalette.forEach { swatch ->
+                    FolderPalette.forEachIndexed { index, swatch ->
+                        val label = stringResource(R.string.folder_color_number, index + 1)
                         val argb = swatch.toArgb()
                         val selected = argb == color
                         Box(
@@ -96,14 +103,15 @@ fun FolderEditDialog(
                                         CircleShape
                                     ) else Modifier
                                 )
-                                .clickable { color = argb },
+                                .selectable(selected, role = Role.RadioButton) { color = argb }
+                                .semantics { contentDescription = label },
                             contentAlignment = Alignment.Center
                         ) {
                             if (selected) {
                                 Icon(
                                     imageVector = Icons.Rounded.Check,
                                     contentDescription = null,
-                                    tint = Color.Black.copy(alpha = 0.75f),
+                                    tint = if (swatch.luminance() > 0.35f) Color.Black else Color.White,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }

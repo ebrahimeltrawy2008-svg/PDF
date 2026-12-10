@@ -31,6 +31,14 @@ private val Context.settingsDataStore by preferencesDataStore(name = "settings")
 
 class SettingsRepository(context: Context) {
     private val store = context.applicationContext.settingsDataStore
+    private val library = context.applicationContext.getSharedPreferences("library_location", Context.MODE_PRIVATE)
+
+    fun lastLibraryFolder(): Long? = library.getLong("last_folder", 0L).takeIf { it > 0L }
+
+    // apply updates the process value immediately for Share/Open with, then persists it to disk.
+    fun rememberLibraryFolder(id: Long?) {
+        library.edit().putLong("last_folder", id ?: 0L).apply()
+    }
 
     private object Keys {
         val THEME = stringPreferencesKey("theme_mode")

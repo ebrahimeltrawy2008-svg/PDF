@@ -210,6 +210,7 @@ object StudyPageTemplates {
         color = 0xFFFFFFFF.toInt()
     }
 
+    @Synchronized // Legacy shapes reuse mutable Paint objects across reader and thumbnail renders.
     fun draw(
         canvas: Canvas,
         width: Float,

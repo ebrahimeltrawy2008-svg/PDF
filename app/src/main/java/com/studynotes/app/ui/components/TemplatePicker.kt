@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -117,7 +118,7 @@ private fun CardRows(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (row in keys.chunked(4)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (key in row) {
                     TemplateCard(
                         key = key,
@@ -125,9 +126,11 @@ private fun CardRows(
                         paper = paper,
                         params = if (selected == key) params else emptyMap(),
                         selected = selected == key,
-                        onSelect = onSelect
+                        onSelect = onSelect,
+                        modifier = Modifier.weight(1f)
                     )
                 }
+                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
@@ -253,12 +256,12 @@ private fun TemplateCard(
     paper: String,
     params: Map<String, Double>,
     selected: Boolean,
-    onSelect: (String) -> Unit
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val preview = remember(key, landscape, paper, params) { templatePreview(key, landscape, paper, params) }
     Column(
-        modifier = Modifier
-            .width(78.dp)
+        modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .clickable { onSelect(key) }
             .padding(vertical = 4.dp),
@@ -269,8 +272,8 @@ private fun TemplateCard(
             contentDescription = null,
             contentScale = ContentScale.Fit,
             modifier = Modifier
-                .width(if (landscape) 70.dp else 50.dp)
-                .height(if (landscape) 50.dp else 70.dp)
+                .fillMaxWidth()
+                .aspectRatio(if (landscape) 842f / 595f else 595f / 842f)
                 .clip(RoundedCornerShape(6.dp))
                 .border(
                     width = if (selected) 2.dp else 1.dp,

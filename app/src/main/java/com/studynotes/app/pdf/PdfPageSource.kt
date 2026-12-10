@@ -166,6 +166,14 @@ class PdfPageSource(
         return if (ref.isTemplate) paperInks(ref.paper).paper else Color.WHITE
     }
 
+    // The reader keeps this immutable order until its next layout has been published. This way
+    // even a frame between the source update and the Compose update draws the old order correctly.
+    internal fun pageOrder(): List<PageRef> = refs
+
+    internal fun cached(ref: PageRef, widthPx: Int): Bitmap? = PageBitmaps.get(keyFor(ref, widthPx))
+
+    internal fun referencePaper(ref: PageRef): Int = if (ref.isTemplate) paperInks(ref.paper).paper else Color.WHITE
+
     fun cached(index: Int, widthPx: Int): Bitmap? {
         val ref = refs.getOrNull(index) ?: return null
         return PageBitmaps.get(keyFor(ref, widthPx))
@@ -181,6 +189,30 @@ class PdfPageSource(
                 PageBitmaps.get(key) ?: renderLocked(ref, widthPx, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)?.also {
                     PageBitmaps.put(key, it)
                 }
+            }
+        }
+    }
+
+    /** Render the actual inserted reference, even before it has a position in the open document. */
+    internal suspend fun warmStudyPage(ref: PageRef, widthPx: Int) {
+        if (!ref.isTemplate || widthPx <= 0) return
+        val key = keyFor(ref, widthPx)
+        if (PageBitmaps.get(key) != null) return
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                if (PageBitmaps.get(key) == null) renderTemplate(ref, widthPx)?.let { PageBitmaps.put(key, it) }
+            }
+        }
+    }
+
+    /** Homescreen previews render one known reference without opening or measuring the whole layout. */
+    internal suspend fun renderPreview(ref: PageRef, widthPx: Int): Bitmap? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (ref.isTemplate) renderTemplate(ref, widthPx)
+            else openFile(ref.source)?.renderer?.let { renderer ->
+                if (ref.index in 0 until renderer.pageCount) {
+                    renderPage(renderer, ref.index, widthPx, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                } else null
             }
         }
     }
@@ -276,9 +308,9 @@ class PdfPageSource(
             }
             if (list.isEmpty()) return@withLock false
             currentLayoutJson = newLayoutJson
-            layoutVersion = (newLayoutJson ?: "").hashCode()
             refs = list
             rebuildSizesLocked()
+            layoutVersion = (newLayoutJson ?: "").hashCode()
             true
         }
     }

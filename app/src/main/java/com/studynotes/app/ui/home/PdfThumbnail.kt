@@ -2,8 +2,6 @@ package com.studynotes.app.ui.home
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Color as AndroidColor
-import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.util.LruCache
 import androidx.compose.animation.Crossfade
@@ -29,63 +27,62 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.studynotes.app.StudyNotesApp
+import com.studynotes.app.data.local.entity.DocumentEntity
+import com.studynotes.app.data.model.PageAnnotations
+import com.studynotes.app.pdf.PageComposer
+import com.studynotes.app.pdf.PageLayouts
+import com.studynotes.app.pdf.PageRef
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
-object ThumbnailCache {
+private object ThumbnailCache {
     private const val CACHE_BYTES = 16 * 1024 * 1024
 
-    private val cache = object : LruCache<String, Bitmap>(CACHE_BYTES) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    data class Key(val id: Long, val uri: String, val page: PageRef, val width: Int, val editedAt: Long?, val inkHash: Int)
+    private val cache = object : LruCache<Key, Bitmap>(CACHE_BYTES) {
+        override fun sizeOf(key: Key, value: Bitmap): Int = value.byteCount
     }
     private val semaphore = Semaphore(2)
 
-    suspend fun load(context: Context, uriString: String, targetWidth: Int): Bitmap? {
-        val key = "$uriString@$targetWidth"
+    suspend fun load(context: Context, key: Key, ink: PageAnnotations?): Bitmap? {
         cache.get(key)?.let { return it }
         return semaphore.withPermit {
             withContext(Dispatchers.IO) {
-                cache.get(key) ?: render(context, Uri.parse(uriString), targetWidth)?.also { cache.put(key, it) }
+                cache.get(key) ?: PageComposer.renderPreview(context, Uri.parse(key.uri), key.page, key.width, ink)
+                    ?.also { cache.put(key, it) }
             }
         }
-    }
-
-    private fun render(context: Context, uri: Uri, targetWidth: Int): Bitmap? = try {
-        context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-            PdfRenderer(pfd).use { renderer ->
-                if (renderer.pageCount == 0) {
-                    null
-                } else {
-                    renderer.openPage(0).use { page ->
-                        val scale = targetWidth.toFloat() / page.width
-                        val height = (page.height * scale).toInt().coerceAtLeast(1)
-                        val bitmap = Bitmap.createBitmap(targetWidth, height, Bitmap.Config.ARGB_8888)
-                        bitmap.eraseColor(AndroidColor.WHITE)
-                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        bitmap
-                    }
-                }
-            }
-        }
-    } catch (e: Exception) {
-        null
     }
 }
 
 @Composable
 fun PdfThumbnail(
-    uriString: String,
+    document: DocumentEntity,
     modifier: Modifier = Modifier,
     targetWidthPx: Int = 360
 ) {
     val context = LocalContext.current
-    var bitmap by remember(uriString) { mutableStateOf<Bitmap?>(null) }
-    var failed by remember(uriString) { mutableStateOf(false) }
-
-    LaunchedEffect(uriString) {
-        val loaded = ThumbnailCache.load(context, uriString, targetWidthPx)
+    val repository = (context.applicationContext as StudyNotesApp).repository
+    val changes = remember(document.id, repository) {
+        repository.observeFirstPagePreview(document.id).distinctUntilChanged()
+    }
+    // The first page and its ink come from a single Room query, so a deletion or insertion
+    // cannot render the new page with ink from the old ordering.
+    val saved by changes.collectAsStateWithLifecycle(initialValue = null)
+    var bitmap by remember(document.id) { mutableStateOf<Bitmap?>(null) }
+    var failed by remember(document.id) { mutableStateOf(false) }
+    LaunchedEffect(document.id, targetWidthPx, saved) {
+        val state = saved ?: return@LaunchedEffect
+        val first = PageLayouts.parse(state.pageLayout, state.pageCount).firstOrNull() ?: PageRef.of(0)
+        val row = state.ink
+        val ink = row?.let { PageAnnotations(it.strokes, it.tapes, it.texts, it.images) }
+        val key = ThumbnailCache.Key(document.id, state.uriString, first, targetWidthPx, row?.updatedAt, ink.hashCode())
+        val loaded = ThumbnailCache.load(context, key, ink)
         bitmap = loaded
         failed = loaded == null
     }

@@ -269,7 +269,7 @@ class AppRepository(context: Context, db: AppDatabase) {
      * copied into the app's own storage first; the library entry then keeps working after a restart.
      * Opening the same file again reuses the existing entry.
      */
-    suspend fun importExternalPdf(uri: Uri): Result<DocumentEntity> = withContext(Dispatchers.IO) {
+    suspend fun importExternalPdf(uri: Uri, targetFolder: Long?): Result<DocumentEntity> = withContext(Dispatchers.IO) {
         runCatching {
             val dir = openedDir().apply { mkdirs() }
             // The copy is named after the uri it came in on, so opening the same file a second time
@@ -288,15 +288,18 @@ class AppRepository(context: Context, db: AppDatabase) {
 
                 val rawName = queryDisplayName(uri) ?: uri.lastPathSegment ?: "Untitled"
                 val title = rawName.removeSuffix(".pdf").removeSuffix(".PDF").ifBlank { "Untitled" }
-                val document = DocumentEntity(
-                    folderId = null,
-                    title = title,
-                    uriString = targetUri,
-                    fileSizeBytes = target.length(),
-                    pageCount = pageCount
-                )
-                val id = documentDao.insert(document)
-                document.copy(id = id)
+                database.withTransaction {
+                    // A deleted folder is no longer a valid destination. Check it together with insert.
+                    val folderId = targetFolder?.takeIf { folderDao.getById(it) != null }
+                    val document = DocumentEntity(
+                        folderId = folderId,
+                        title = title,
+                        uriString = targetUri,
+                        fileSizeBytes = target.length(),
+                        pageCount = pageCount
+                    )
+                    document.copy(id = documentDao.insert(document))
+                }
             } catch (e: Exception) {
                 target.delete()
                 throw e
@@ -391,6 +394,19 @@ class AppRepository(context: Context, db: AppDatabase) {
         }
     }
 
+    /** Insert exactly one page, without decoding and rewriting the drawing on every other page. */
+    suspend fun insertStudyPageStructure(
+        documentId: Long, layout: String?, pageCount: Int, at: Int, pendingEdits: Map<Int, PageAnnotations>
+    ) = database.withTransaction {
+        pendingEdits.forEach { (index, ink) -> savePageAnnotations(documentId, index, ink) }
+        annotationDao.stagePageInsertion(documentId, at)
+        annotationDao.finishPageInsertion(documentId, at)
+        bookmarkDao.stagePageInsertion(documentId, at)
+        bookmarkDao.finishPageInsertion(documentId, at)
+        documentDao.updateLayout(documentId, layout, pageCount)
+        documentDao.updateLastOpened(documentId, at, System.currentTimeMillis())
+    }
+
     // ---------- Bookmarks ----------
 
     fun observeBookmarkCategories(): Flow<List<BookmarkCategoryEntity>> = bookmarkDao.observeCategories()
@@ -461,6 +477,8 @@ class AppRepository(context: Context, db: AppDatabase) {
     }
 
     // ---------- Annotations ----------
+
+    fun observeFirstPagePreview(documentId: Long) = annotationDao.observeFirstPage(documentId)
 
     suspend fun getPageAnnotations(documentId: Long, pageIndex: Int): PageAnnotations {
         val entity = annotationDao.getForPage(documentId, pageIndex) ?: return PageAnnotations()

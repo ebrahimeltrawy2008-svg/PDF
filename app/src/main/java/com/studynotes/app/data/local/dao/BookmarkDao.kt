@@ -51,4 +51,11 @@ interface BookmarkDao {
 
     @Query("DELETE FROM page_bookmarks WHERE documentId = :documentId")
     suspend fun deleteForDocument(documentId: Long)
+
+    // Two passes avoid transient unique-index collisions when adjacent pages both have rows.
+    @Query("UPDATE page_bookmarks SET pageIndex = -pageIndex - 1 WHERE documentId = :documentId AND pageIndex >= :at")
+    suspend fun stagePageInsertion(documentId: Long, at: Int)
+
+    @Query("UPDATE page_bookmarks SET pageIndex = -pageIndex WHERE documentId = :documentId AND pageIndex <= -:at - 1")
+    suspend fun finishPageInsertion(documentId: Long, at: Int)
 }

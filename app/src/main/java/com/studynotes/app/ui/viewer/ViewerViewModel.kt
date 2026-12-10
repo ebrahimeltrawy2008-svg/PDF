@@ -84,19 +84,24 @@ class ViewerViewModel(
 
     private val dirtyPages = mutableSetOf<Int>()
     private val loadingPages = mutableSetOf<Int>()
+    private var pageLoadGeneration = 0
     private val saveJobs = mutableMapOf<Int, Job>()
     private var lastOpenedJob: Job? = null
     private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     // ---------- Loading ----------
 
-    suspend fun resolveInitialPage(): Int = repository.getDocument(documentId)?.lastOpenedPage ?: 0
-
     fun loadPage(pageIndex: Int) {
         if (_pages.value[pageIndex]?.loaded == true) return
         if (!loadingPages.add(pageIndex)) return
+        val generation = pageLoadGeneration
         viewModelScope.launch {
-            val data = repository.getPageAnnotations(documentId, pageIndex)
+            val data = try {
+                repository.getPageAnnotations(documentId, pageIndex)
+            } finally {
+                if (generation == pageLoadGeneration) loadingPages.remove(pageIndex)
+            }
+            if (generation != pageLoadGeneration) return@launch
             _pages.update { map ->
                 val current = map[pageIndex]
                 if (current?.loaded == true) {
@@ -111,7 +116,6 @@ class ViewerViewModel(
                     ))
                 }
             }
-            loadingPages.remove(pageIndex)
         }
     }
 
@@ -402,6 +406,7 @@ class ViewerViewModel(
         saveJobs.values.forEach { it.cancel() }
         saveJobs.clear()
         dirtyPages.clear()
+        pageLoadGeneration++
         loadingPages.clear()
         _pages.value = emptyMap()
     }
@@ -501,20 +506,58 @@ class ViewerViewModel(
         widthPt: Float,
         heightPt: Float,
         paper: String? = null,
-        params: Map<String, Double>? = null
+        params: Map<String, Double>? = null,
+        source: PdfPageSource? = null,
+        renderWidth: Int = 0
     ): Boolean {
-        val current = currentLayout()
+        val doc = repository.getDocument(documentId) ?: return false
+        val current = PageLayouts.parse(doc.pageLayout, doc.pageCount)
         if (current.isEmpty()) return false
         val at = index.coerceIn(0, current.size)
         val pages = ArrayList<PageRef>(current.size + 1)
         pages.addAll(current.subList(0, at))
-        pages.add(PageRef.studyPage(style, widthPt, heightPt, paper, params))
+        val inserted = PageRef.studyPage(style, widthPt, heightPt, paper, params)
+        pages.add(inserted)
         pages.addAll(current.subList(at, current.size))
-        val annotations = snapshotAllAnnotations()
-        val moved = HashMap<Int, PageAnnotations>()
-        for (index in 0 until at) annotations[index]?.let { moved[index] = it }
-        for (index in at until current.size) annotations[index]?.let { moved[index + 1] = it }
-        return applyStructure(pages, moved, at, annotations)
+        return kotlinx.coroutines.coroutineScope {
+            // Warm one final-size bitmap while reading the saved ink; the reader then draws it
+            // from cache on its first frame instead of enqueueing it behind unrelated PDF pages.
+            val preview = launch { source?.warmStudyPage(inserted, renderWidth) }
+            val annotations = snapshotAllAnnotations()
+            preview.join()
+            lastOpenedJob?.cancel()
+            val scheduled = saveJobs.values.toList()
+            scheduled.forEach { it.cancel() }
+            scheduled.forEach { it.join() }
+            // Reconcile cached edits before shifting the saved rows in the same transaction.
+            val edits = dirtyPages.mapNotNull { old ->
+                _pages.value[old]?.takeIf { it.loaded }?.let {
+                    old to PageAnnotations(it.strokes, it.tapes, it.texts, it.images)
+                }
+            }.toMap()
+            _pendingPage.value = at
+            try {
+                repository.insertStudyPageStructure(documentId, PageLayouts.toStored(pages), pages.size, at, edits)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _pendingPage.value = null
+                edits.keys.forEach { markDirty(it) }
+                return@coroutineScope false
+            }
+            saveJobs.clear()
+            dirtyPages.clear()
+            undoLayout = doc.pageLayout
+            undoPageCount = doc.pageCount
+            undoLastPage = doc.lastOpenedPage
+            undoAnnotations = annotations + edits.filterValues { !it.isEmpty } - edits.filterValues { it.isEmpty }.keys
+            _canUndoPages.value = true
+            // The next revision already uses a fresh cache key. Keep the insertion operation O(1)
+            // with respect to thumbnail invalidations, rather than rewriting prefs once per page.
+            _thumbDirty.value = emptySet()
+            writeThumbDirty(emptySet())
+            true
+        }
     }
 
     /**
@@ -609,8 +652,9 @@ class ViewerViewModel(
             lastPage = landing,
             bookmarks = remappedBookmarks(previousLayout, pages)
         )
-        // Every page number now holds a different page, so every panel thumbnail has to be drawn again.
-        for (page in 0 until pages.size) markThumbDirty(page)
+        // The panel has a new layout cache key. Persist its invalidation once, not once per page.
+        _thumbDirty.value = pages.indices.toSet()
+        writeThumbDirty(_thumbDirty.value)
         return true
     }
 

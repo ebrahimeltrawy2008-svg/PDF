@@ -231,7 +231,7 @@ fun DocumentGridCard(
     ) {
         Column {
             PdfThumbnail(
-                uriString = document.uriString,
+                document = document,
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(0.78f)
@@ -284,7 +284,7 @@ fun DocumentListRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             PdfThumbnail(
-                uriString = document.uriString,
+                document = document,
                 modifier = Modifier
                     .width(54.dp)
                     .aspectRatio(0.78f)

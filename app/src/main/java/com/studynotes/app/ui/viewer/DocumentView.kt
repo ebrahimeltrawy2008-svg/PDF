@@ -31,6 +31,7 @@ import com.studynotes.app.data.model.ToolMode
 import com.studynotes.app.data.model.ToolState
 import com.studynotes.app.ink.EraserLogic
 import com.studynotes.app.ink.InkRenderer
+import com.studynotes.app.pdf.PageRef
 import com.studynotes.app.pdf.PdfPageSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -160,11 +161,13 @@ class DocumentView @JvmOverloads constructor(
     private var scope = newScope()
     private var source: PdfPageSource? = null
     private var pageCount = 0
+    private var displayedOrder: List<PageRef> = emptyList()
     private var pageW = 0f
     private var pageHeights = FloatArray(0)
     private var pageTops = FloatArray(0)
     private var docH = 0f
     private var baseWidthPx = 0
+    internal val baseRenderWidth: Int get() = baseWidthPx
     private var pendingInitialPage = -1
 
     // Area of the view the document may use. The toolbar sits in the reserved margin.
@@ -213,7 +216,8 @@ class DocumentView @JvmOverloads constructor(
     // ---------- Paints ----------
 
     private var backgroundColor = 0xFFE6DCC4.toInt()
-    private val paperPaint = Paint().apply { color = 0xFFFFF9EC.toInt() }
+    private val paperPaint = Paint()
+    private var paperTint = 0xFFFFF9EC.toInt()
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val laserPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -368,7 +372,7 @@ class DocumentView @JvmOverloads constructor(
 
     fun setColors(background: Int, pageTint: Int) {
         backgroundColor = background
-        paperPaint.color = pageTint
+        paperTint = pageTint
         bitmapPaint.colorFilter = PorterDuffColorFilter(pageTint, PorterDuff.Mode.MULTIPLY)
         invalidate()
     }
@@ -459,7 +463,8 @@ class DocumentView @JvmOverloads constructor(
             requestedData.clear()
             lastBase.clear()
             baseAttemptAt.clear()
-            pageCount = newSource?.pageCount ?: 0
+            displayedOrder = newSource?.pageOrder().orEmpty()
+            pageCount = displayedOrder.size
             pendingInitialPage = initialPage
             lastReportedPage = -1
             relayout()
@@ -473,7 +478,8 @@ class DocumentView @JvmOverloads constructor(
         requestedData.clear()
         tapeAlphas.clear()
         source = newSource
-        pageCount = newSource?.pageCount ?: 0
+        displayedOrder = newSource?.pageOrder().orEmpty()
+        pageCount = displayedOrder.size
         pendingInitialPage = initialPage
         zoom = 1f
         tx = 0f
@@ -644,12 +650,15 @@ class DocumentView @JvmOverloads constructor(
         canvas.drawColor(backgroundColor)
         val src = source
         if (src == null || pageCount == 0 || pageW <= 0f) return
-        if (src.sizeToken != lastSizeToken) {
+        val sourceMatches = src.layoutVersion == lastLayoutToken
+        if (sourceMatches && src.sizeToken != lastSizeToken) {
             // A page turned out to be a different size than the one assumed when the file opened.
             lastSizeToken = src.sizeToken
             post {
-                relayout()
-                invalidate()
+                if (source === src && src.layoutVersion == lastLayoutToken) {
+                    relayout()
+                    invalidate()
+                }
             }
         }
         ink.beginFrame()
@@ -667,8 +676,10 @@ class DocumentView @JvmOverloads constructor(
         drawSelection(canvas, first, last)
         drawCropOverlay(canvas, first, last)
         canvas.restore()
-        manageBaseJobs(src, first, last)
-        reportVisiblePage()
+        if (sourceMatches) {
+            manageBaseJobs(src, first, last)
+            reportVisiblePage()
+        }
         val laserShown = drawLaser(canvas, now)
         drawEraserCursor(canvas)
         if (tapeAnimating || laserShown) postInvalidateOnAnimation()
@@ -710,13 +721,15 @@ class DocumentView @JvmOverloads constructor(
         val sw = pageW * zoom
         val sh = ph * zoom
         dst.set(sx, sy, sx + sw, sy + sh)
+        val ref = displayedOrder.getOrNull(i) ?: return
+        paperPaint.color = if (ref.isTemplate) src.referencePaper(ref) else paperTint
         canvas.drawRect(dst, paperPaint)
 
-        val bitmap = src.cached(i, baseWidthPx) ?: lastBase[i]
+        val bitmap = src.cached(ref, baseWidthPx) ?: lastBase[i]
         if (bitmap != null) {
             lastBase[i] = bitmap
             canvas.drawBitmap(bitmap, null, dst, bitmapPaint)
-        } else {
+        } else if (src.layoutVersion == lastLayoutToken) {
             requestBase(src, i)
         }
 
@@ -728,7 +741,7 @@ class DocumentView @JvmOverloads constructor(
         }
 
         val state = pages[i]
-        if (state == null || !state.loaded) requestData(i)
+        if ((state == null || !state.loaded) && src.layoutVersion == lastLayoutToken) requestData(i)
         val strokes = effectiveStrokes(i, state)
         val baseTapes = effectiveTapes(i, state)
         val movingTape = dragTapeOrig
@@ -980,12 +993,16 @@ class DocumentView @JvmOverloads constructor(
         val center = pageIndexAtDocY(((viewT + viewB) / 2f - ty) / zoom)
         if (center >= 0 && center != lastReportedPage) {
             lastReportedPage = center
-            post { listener?.onVisiblePageChanged(center) }
+            val token = lastLayoutToken
+            post { if (token == lastLayoutToken && source?.layoutVersion == token) listener?.onVisiblePageChanged(center) }
         }
     }
 
     private fun requestData(page: Int) {
-        if (requestedData.add(page)) post { listener?.onPageNeedsData(page) }
+        if (requestedData.add(page)) {
+            val token = lastLayoutToken
+            post { if (token == lastLayoutToken && source?.layoutVersion == token) listener?.onPageNeedsData(page) }
+        }
     }
 
     // =====================================================================================
@@ -1035,6 +1052,7 @@ class DocumentView @JvmOverloads constructor(
 
     private fun refreshDetails() {
         val src = source ?: return
+        if (src.layoutVersion != lastLayoutToken) return
         if (pageW <= 0f || pageCount == 0) return
         if (zoom < DETAIL_MIN_ZOOM) {
             details.clear()
