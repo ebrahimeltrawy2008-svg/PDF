@@ -235,6 +235,16 @@
     <string name="new_note_title">ملاحظة جديدة</string>
     <string name="new_note_name">اسم الملاحظة</string>
     <string name="new_note_create">إنشاء</string>
+    <string name="note_cover">الغلاف</string>
+    <string name="note_add_cover">إضافة غلاف</string>
+    <string name="note_no_cover">بلا غلاف</string>
+    <string name="note_customize">تخصيص</string>
+    <string name="note_filter_all">الكل</string>
+    <string name="note_filter_included">المضمّنة</string>
+    <string name="note_filter_imported">المستوردة</string>
+    <string name="note_no_imports">لا توجد قوالب صفحات مستوردة</string>
+    <string name="note_import_failed">تعذّر استيراد القالب. اختر ملفًا بامتداد .xtemplate.</string>
+    <string name="note_mm">%1$s × %2$s مم</string>
     <string name="note_created">تم إنشاء الملاحظة: %1$s</string>
     <string name="note_create_failed">تعذّر إنشاء الملاحظة</string>
     <string name="study_page_wide">مسطّرة واسعة</string>

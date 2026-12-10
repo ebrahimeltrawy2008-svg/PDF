@@ -231,6 +231,16 @@
     <string name="new_note_title">New note</string>
     <string name="new_note_name">Note name</string>
     <string name="new_note_create">Create</string>
+    <string name="note_cover">Cover</string>
+    <string name="note_add_cover">Add cover</string>
+    <string name="note_no_cover">No cover</string>
+    <string name="note_customize">Customize</string>
+    <string name="note_filter_all">All</string>
+    <string name="note_filter_included">Built-in</string>
+    <string name="note_filter_imported">Imported</string>
+    <string name="note_no_imports">No imported page templates</string>
+    <string name="note_import_failed">Could not import this template. Choose an .xtemplate file.</string>
+    <string name="note_mm">%1$s × %2$s mm</string>
     <string name="note_created">Note created: %1$s</string>
     <string name="note_create_failed">Could not create the note</string>
     <string name="study_page_wide">Wide ruled</string>

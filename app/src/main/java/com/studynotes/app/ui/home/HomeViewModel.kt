@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.AP
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.studynotes.app.pdf.PageRef
 import com.studynotes.app.StudyNotesApp
 import com.studynotes.app.data.AppRepository
 import com.studynotes.app.data.SettingsRepository
@@ -204,10 +205,10 @@ class HomeViewModel(
     fun importPdf(uri: Uri) = importPdfs(listOf(uri))
 
     /** Makes a note that starts as an empty study page or cover, with no PDF to import. */
-    fun createNote(title: String, template: String, landscape: Boolean, paper: String? = null, params: Map<String, Double>? = null) {
+    fun createNote(title: String, pages: List<PageRef>) {
         val target = currentFolderId.value
         viewModelScope.launch {
-            repository.createNote(title, target, template, landscape, paper, params)
+            repository.createNote(title, target, pages)
                 .onSuccess { eventChannel.trySend(HomeEvent.NoteCreated(it.title)) }
                 .onFailure { eventChannel.trySend(HomeEvent.NoteCreateFailed) }
         }

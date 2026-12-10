@@ -143,24 +143,15 @@ class AppRepository(context: Context, db: AppDatabase) {
         }
     }
 
-    /**
-     * Makes a note that has no PDF behind it: a one-page blank file is written into the app's own
-     * storage so the reader has a real file to open, and the note's first page is a study page or a
-     * cover of the size and shape chosen. Everything the note shows afterwards is page layout.
-     */
+    /** Creates a note with a study page and, when chosen, a separate cover in front of it. */
     suspend fun createNote(
         title: String,
         folderId: Long?,
-        template: String,
-        landscape: Boolean,
-        paper: String? = null,
-        params: Map<String, Double>? = null
+        pages: List<PageRef>
     ): Result<DocumentEntity> = withContext(Dispatchers.IO) {
         runCatching {
-            val widthPt = if (landscape) 842f else 595f
-            val heightPt = if (landscape) 595f else 842f
-            val file = writeNoteFile()
-            val pages = listOf(PageRef.studyPage(template, widthPt, heightPt, paper, params))
+            require(pages.isNotEmpty() && pages.all { it.isTemplate })
+            val file = writeNoteFile(pages)
             val document = DocumentEntity(
                 folderId = folderId,
                 title = title.ifBlank { "Untitled" },
@@ -179,17 +170,24 @@ class AppRepository(context: Context, db: AppDatabase) {
         }
     }
 
-    /** A one-page blank PDF for a note that is made inside the app. */
-    private fun writeNoteFile(): File {
+    /** Placeholder PDF: the stored page layout supplies the actual paper and artwork. */
+    private fun writeNoteFile(pages: List<PageRef>): File {
         val dir = File(appContext.filesDir, "notes").apply { mkdirs() }
         val file = File(dir, UUID.randomUUID().toString() + ".pdf")
         val pdf = android.graphics.pdf.PdfDocument()
         try {
-            val info = android.graphics.pdf.PdfDocument.PageInfo.Builder(595, 842, 1).create()
-            val page = pdf.startPage(info)
-            page.canvas.drawColor(android.graphics.Color.WHITE)
-            pdf.finishPage(page)
+            pages.forEachIndexed { index, ref ->
+                val info = android.graphics.pdf.PdfDocument.PageInfo.Builder(
+                    kotlin.math.ceil(ref.widthPt).toInt(), kotlin.math.ceil(ref.heightPt).toInt(), index + 1
+                ).create()
+                val page = pdf.startPage(info)
+                page.canvas.drawColor(android.graphics.Color.WHITE)
+                pdf.finishPage(page)
+            }
             file.outputStream().use { out -> pdf.writeTo(out) }
+        } catch (e: Exception) {
+            file.delete()
+            throw e
         } finally {
             pdf.close()
         }

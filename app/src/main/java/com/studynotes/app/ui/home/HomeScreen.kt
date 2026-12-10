@@ -477,8 +477,8 @@ fun HomeScreen(
         HomeDialog.NewNote -> NewNoteDialog(
             defaultName = "",
             onDismiss = { dialog = HomeDialog.None },
-            onCreate = { name, style, landscape, paper, params ->
-                viewModel.createNote(name, style, landscape, paper, params)
+            onCreate = { name, pages ->
+                viewModel.createNote(name, pages)
                 dialog = HomeDialog.None
             }
         )

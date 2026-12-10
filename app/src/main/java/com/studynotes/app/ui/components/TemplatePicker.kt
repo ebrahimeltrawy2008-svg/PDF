@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +41,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import com.studynotes.app.R
 import com.studynotes.app.pdf.PagePaper
 import com.studynotes.app.pdf.StudyPageTemplates
@@ -135,7 +135,7 @@ private fun CardRows(
 
 /** One slider per value a template declares, so its shape can be adjusted before the page is made. */
 @Composable
-private fun TemplateParamRows(
+internal fun TemplateParamRows(
     defs: List<TemplateParam>,
     params: Map<String, Double>,
     onParamsChange: (Map<String, Double>) -> Unit
@@ -198,7 +198,7 @@ private fun OrientationChip(label: Int, selected: Boolean, onClick: () -> Unit) 
 }
 
 @Composable
-private fun PaperChip(paper: String, selected: Boolean, onClick: () -> Unit) {
+internal fun PaperChip(paper: String, selected: Boolean, onClick: () -> Unit) {
     val inks = remember(paper) { paperInks(paper) }
     FilledTonalButton(
         onClick = onClick,
@@ -345,12 +345,18 @@ private fun legacyStyleName(key: String): String = when (key) {
 
 /** Draws one option with the real page drawing code, so the preview cannot drift from the page. */
 private fun templatePreview(key: String, landscape: Boolean, paper: String, params: Map<String, Double>): Bitmap {
-    val short = 150
-    val long = 212
-    val width = if (landscape) long else short
-    val height = if (landscape) short else long
     val widthPt = if (landscape) 842f else 595f
     val heightPt = if (landscape) 595f else 842f
+    return renderTemplatePreview(key, widthPt, heightPt, paper, params)
+}
+
+internal fun renderTemplatePreview(
+    key: String, widthPt: Float, heightPt: Float, paper: String,
+    params: Map<String, Double>, longSidePx: Int = 212
+): Bitmap {
+    val scale = longSidePx / maxOf(widthPt, heightPt)
+    val width = (widthPt * scale).roundToInt().coerceAtLeast(1)
+    val height = (heightPt * scale).roundToInt().coerceAtLeast(1)
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     val cover = key in StudyPageTemplates.COVERS || isCoverEntry(key)
     bitmap.eraseColor(paperInks(if (cover) PagePaper.WHITE else paper).paper)
@@ -417,78 +423,6 @@ fun StudyPageDialog(
                 onClick = { selected?.let { onPick(it, landscape, paper, params) } },
                 enabled = selected != null
             ) { Text(stringResource(R.string.study_page_add)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-        }
-    )
-}
-
-/** Asks for a name and a first page, then makes a note that has no PDF behind it. */
-@Composable
-fun NewNoteDialog(
-    defaultName: String,
-    onDismiss: () -> Unit,
-    onCreate: (String, String, Boolean, String, Map<String, Double>) -> Unit
-) {
-    var name by remember { mutableStateOf(defaultName) }
-    var landscape by remember { mutableStateOf(false) }
-    var paper by remember { mutableStateOf(PagePaper.WHITE) }
-    var style by remember { mutableStateOf(StudyPageTemplates.RULED) }
-    var params by remember { mutableStateOf<Map<String, Double>>(emptyMap()) }
-    var version by remember { mutableStateOf(0) }
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val picker = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val entry = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                com.studynotes.app.pdf.template.TemplateLibrary.import(context, uri, null)
-            }
-            if (entry != null) {
-                version++
-                style = entry.key
-                params = emptyMap()
-            }
-        }
-    }
-    GlassAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.new_note_title)) },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text(stringResource(R.string.new_note_name)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(14.dp))
-                TemplatePickerContent(
-                    landscape = landscape,
-                    onLandscapeChange = { landscape = it },
-                    paper = paper,
-                    onPaperChange = { paper = it },
-                    selected = style,
-                    onSelect = { key ->
-                        style = key
-                        params = emptyMap()
-                    },
-                    params = params,
-                    onParamsChange = { params = it },
-                    entriesVersion = version,
-                    onImport = { picker.launch(arrayOf("*/*")) }
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onCreate(name.trim(), style, landscape, paper, params) },
-                enabled = name.isNotBlank()
-            ) { Text(stringResource(R.string.new_note_create)) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
