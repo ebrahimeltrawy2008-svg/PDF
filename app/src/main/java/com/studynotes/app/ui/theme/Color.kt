@@ -84,16 +84,16 @@ val FolderPink = Color(0xFFF06292)
 val FolderBrown = Color(0xFFA1887F)
 val FolderGrey = Color(0xFF90A4AE)
 
-// Adjacent shades belong to the same hue family. The muted neutrals finish the palette.
+// Red to violet, with the shades of each hue running light, normal, dark, and the neutrals last.
 val FolderPalette: List<Color> = listOf(
     FolderRed, Color(0xFFD84343),
     FolderOrange, Color(0xFFE87528),
     FolderYellow, Color(0xFFBE8E20),
-    Color(0xFF98BF43), FolderGreen, Color(0xFF337D52),
+    FolderGreen, Color(0xFF98BF43), Color(0xFF337D52),
     Color(0xFF67CCAE), FolderTeal, Color(0xFF12868D),
     FolderBlue, Color(0xFF2D70C4), Color(0xFF3E4EAC),
     Color(0xFF9164DB), FolderPurple,
-    Color(0xFFCC769D), FolderPink, Color(0xFFAD416D),
+    FolderPink, Color(0xFFCC769D), Color(0xFFAD416D),
     Color(0xFFD3A173), FolderBrown, FolderGrey, Color(0xFF524156)
 )
 

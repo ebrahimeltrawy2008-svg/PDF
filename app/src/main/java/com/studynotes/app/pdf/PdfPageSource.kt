@@ -138,9 +138,9 @@ class PdfPageSource(
                 return false
             }
             refs = list
-            // Every page is measured once when the file opens, as before. The sizes are kept by page
-            // identity, so a reorder, a delete or an insert reuses them instead of reading the file again.
-            for (ref in list) measureLocked(ref, silent = true)
+            // Measure the host PDF as before. Other PDFs are opened and measured on demand,
+            // so reopening a combined document does not open every inserted file upfront.
+            for (ref in list) if (!ref.isTemplate && ref.isOwnFile) measureLocked(ref, own.renderer, silent = true)
             list.firstOrNull { !it.isTemplate }?.let { first ->
                 measuredSizes[sizeKey(first)]?.let { fallbackSize = it }
             }
@@ -159,6 +159,18 @@ class PdfPageSource(
 
     /** Page size in PDF points. */
     fun pageSize(index: Int): SizeF = sizes.getOrNull(index) ?: SizeF(595f, 842f)
+
+    /** Export needs the actual dimensions before allocating its output page. */
+    internal suspend fun measuredPageSize(index: Int): SizeF {
+        ensureOpen()
+        return withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val ref = refs.getOrNull(index) ?: return@withLock pageSize(index)
+                if (!ref.isTemplate) rendererFor(ref)?.let { measureLocked(ref, it) }
+                pageSize(index)
+            }
+        }
+    }
 
     /** The colour [index] is papered in: a study page's own, white for a page of a PDF file. */
     fun pagePaper(index: Int): Int {
@@ -209,7 +221,7 @@ class PdfPageSource(
     internal suspend fun renderPreview(ref: PageRef, widthPx: Int): Bitmap? = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (ref.isTemplate) renderTemplate(ref, widthPx)
-            else openFile(ref.source)?.renderer?.let { renderer ->
+            else rendererFor(ref)?.let { renderer ->
                 if (ref.index in 0 until renderer.pageCount) {
                     renderPage(renderer, ref.index, widthPx, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 } else null
@@ -255,8 +267,8 @@ class PdfPageSource(
                 if (ref.isTemplate) {
                     return@withLock renderTemplateRegion(ref, pageScreenWidth, left, top, width, height)
                 }
-                measureLocked(ref)
-                val pdf = files[ref.source ?: ""]?.renderer ?: return@withLock null
+                val pdf = rendererFor(ref) ?: return@withLock null
+                measureLocked(ref, pdf)
                 if (ref.index !in 0 until pdf.pageCount) return@withLock null
                 try {
                     pdf.openPage(ref.index).use { page ->
@@ -335,11 +347,9 @@ class PdfPageSource(
     }
 
     /** Reads one page's real size. Cheap once, ruinous six hundred times in a row, so it is lazy. */
-    private fun measureLocked(ref: PageRef, silent: Boolean = false) {
-        if (ref.isTemplate) return
+    private fun measureLocked(ref: PageRef, renderer: PdfRenderer, silent: Boolean = false) {
         val key = sizeKey(ref)
         if (measuredSizes.containsKey(key)) return
-        val renderer = files[ref.source ?: ""]?.renderer ?: return
         if (ref.index !in 0 until renderer.pageCount) return
         val size = try {
             renderer.openPage(ref.index).use { page -> SizeF(page.width.toFloat(), page.height.toFloat()) }
@@ -382,11 +392,14 @@ class PdfPageSource(
         }
     }
 
+    // Caller holds mutex. A reference may point to a separate PDF that has not been opened yet.
+    private fun rendererFor(ref: PageRef): PdfRenderer? = openFile(ref.source)?.renderer
+
     private fun renderLocked(ref: PageRef, widthPx: Int, mode: Int): Bitmap? {
         if (widthPx <= 0) return null
         if (ref.isTemplate) return renderTemplate(ref, widthPx)
-        measureLocked(ref)
-        val pdf = files[ref.source ?: ""]?.renderer ?: return null
+        val pdf = rendererFor(ref) ?: return null
+        measureLocked(ref, pdf)
         if (ref.index !in 0 until pdf.pageCount) return null
         return renderPage(pdf, ref.index, widthPx, mode)
     }

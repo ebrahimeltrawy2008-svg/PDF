@@ -48,7 +48,7 @@ object PdfExporter {
                 }
                 for (index in 0 until total) {
                     ensureActive()
-                    val size = source.pageSize(index)
+                    val size = source.measuredPageSize(index)
                     val widthPt = if (size.width > 1f) size.width else 595f
                     val heightPt = if (size.height > 1f) size.height else 842f
                     val scale = (TARGET_WIDTH_PX / widthPt).coerceIn(1f, 3f)
