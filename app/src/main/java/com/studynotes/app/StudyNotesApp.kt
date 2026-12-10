@@ -25,6 +25,8 @@ class StudyNotesApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // The page templates that ship with the app, read once so the page picker can offer them.
+        com.studynotes.app.pdf.template.TemplateLibrary.init(this)
         // Tool colors (with opacity), sizes and toggles survive a restart: load the saved state,
         // then keep saving it whenever something changes. Debounced so a slider drag does not
         // write on every pixel; a change lands at most a third of a second after it is made.

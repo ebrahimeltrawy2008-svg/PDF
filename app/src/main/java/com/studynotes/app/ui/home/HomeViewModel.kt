@@ -204,10 +204,10 @@ class HomeViewModel(
     fun importPdf(uri: Uri) = importPdfs(listOf(uri))
 
     /** Makes a note that starts as an empty study page or cover, with no PDF to import. */
-    fun createNote(title: String, template: String, landscape: Boolean) {
+    fun createNote(title: String, template: String, landscape: Boolean, paper: String? = null, params: Map<String, Double>? = null) {
         val target = currentFolderId.value
         viewModelScope.launch {
-            repository.createNote(title, target, template, landscape)
+            repository.createNote(title, target, template, landscape, paper, params)
                 .onSuccess { eventChannel.trySend(HomeEvent.NoteCreated(it.title)) }
                 .onFailure { eventChannel.trySend(HomeEvent.NoteCreateFailed) }
         }

@@ -23,7 +23,13 @@ data class PageRef(
     val template: String? = null,
     /** Study page size in PDF points. */
     val widthPt: Float = 0f,
-    val heightPt: Float = 0f
+    val heightPt: Float = 0f,
+    /** The colour this study page's paper is drawn in, one of [PagePaper]; null is the white it has always had. */
+    val paper: String? = null,
+    /** The template's own values by parameter name, when the page has changed any of its defaults. */
+    val params: Map<String, Double>? = null,
+    /** A template's colour parameters by name. */
+    val colors: Map<String, Int>? = null
 ) {
     val isTemplate: Boolean get() = kind == TEMPLATE
     val isOwnFile: Boolean get() = source.isNullOrEmpty()
@@ -34,11 +40,21 @@ data class PageRef(
 
         fun of(index: Int) = PageRef(kind = PDF, source = null, index = index)
 
-        fun studyPage(style: String, widthPt: Float, heightPt: Float) = PageRef(
+        fun studyPage(
+            style: String,
+            widthPt: Float,
+            heightPt: Float,
+            paper: String? = null,
+            params: Map<String, Double>? = null,
+            colors: Map<String, Int>? = null
+        ) = PageRef(
             kind = TEMPLATE,
             template = style,
             widthPt = if (widthPt > 1f) widthPt else 595f,
-            heightPt = if (heightPt > 1f) heightPt else 842f
+            heightPt = if (heightPt > 1f) heightPt else 842f,
+            paper = if (paper == null || paper == PagePaper.WHITE) null else PagePaper.of(paper),
+            params = params?.takeIf { it.isNotEmpty() },
+            colors = colors?.takeIf { it.isNotEmpty() }
         )
     }
 }
@@ -86,6 +102,57 @@ object PageLayouts {
     }
 }
 
+/**
+ * The colour a study page's paper is drawn in, picked when the page is added: the white it has always
+ * been, and two dark ones so a page can sit beside the app's dark chrome. The ruling and the accent
+ * change with the paper, so the shape stays readable on each of them.
+ */
+object PagePaper {
+    const val WHITE = "white"
+    const val DARK = "dark"
+    const val BLACK = "black"
+
+    /** The papers the picker offers, light first. */
+    val ALL = listOf(WHITE, DARK, BLACK)
+
+    /** [id] when it names a paper, and white for null or anything older. */
+    fun of(id: String?): String = if (id != null && ALL.contains(id)) id else WHITE
+}
+
+/** The colours one study page is drawn with: its paper, and the four inks that stay readable on it. */
+class PaperInks(
+    val paper: Int,
+    val rule: Int,
+    val softRule: Int,
+    val dot: Int,
+    val accent: Int
+)
+
+/** The colours for paper [id]. Dark papers carry a lighter ruling, so the shape reads without glare. */
+fun paperInks(id: String?): PaperInks = when (PagePaper.of(id)) {
+    PagePaper.BLACK -> PaperInks(
+        paper = 0xFF0B0B0C.toInt(),
+        rule = 0xFF5E5E66.toInt(),
+        softRule = 0xFF37373C.toInt(),
+        dot = 0xFF82828A.toInt(),
+        accent = 0xFFE0A870.toInt()
+    )
+    PagePaper.DARK -> PaperInks(
+        paper = 0xFF232326.toInt(),
+        rule = 0xFF74747C.toInt(),
+        softRule = 0xFF48484E.toInt(),
+        dot = 0xFF92929A.toInt(),
+        accent = 0xFFD9A06A.toInt()
+    )
+    else -> PaperInks(
+        paper = 0xFFFFFFFF.toInt(),
+        rule = 0xFFC9C4B8.toInt(),
+        softRule = 0xFFDED8CA.toInt(),
+        dot = 0xFFB9B2A0.toInt(),
+        accent = 0xFF8C5A2B.toInt()
+    )
+}
+
 /** Draws the study pages the app makes itself: shaped pages, and covers for the first page of a note. */
 object StudyPageTemplates {
     const val BLANK = "blank"
@@ -111,7 +178,7 @@ object StudyPageTemplates {
 
     fun isCover(style: String?): Boolean = style != null && COVERS.contains(style)
 
-    private val paper = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val paperPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFFFFFFF.toInt()
         style = Paint.Style.FILL
     }
@@ -143,9 +210,44 @@ object StudyPageTemplates {
         color = 0xFFFFFFFF.toInt()
     }
 
-    fun draw(canvas: Canvas, width: Float, height: Float, style: String?) {
-        canvas.drawRect(0f, 0f, width, height, paper)
+    fun draw(
+        canvas: Canvas,
+        width: Float,
+        height: Float,
+        style: String?,
+        paper: String? = null,
+        widthPt: Float = 595f,
+        heightPt: Float = 842f,
+        params: Map<String, Double>? = null,
+        colors: Map<String, Int>? = null
+    ) {
+        // A cover carries its own artwork and colours, so it is always drawn on the white it was made on.
+        val inks = paperInks(if (isCover(style)) PagePaper.WHITE else paper)
+        paperPaint.color = inks.paper
+        rule.color = inks.rule
+        softRule.color = inks.softRule
+        dotPaint.color = inks.dot
+        accent.color = inks.accent
+        accentLine.color = inks.accent
+        canvas.drawRect(0f, 0f, width, height, paperPaint)
         if (width <= 1f || height <= 1f || style == null) return
+        // A template the app imported or ships as a file is drawn by the template engine; the shapes
+        // the app has always made are drawn by the code below, so pages made with them never change.
+        if (style !in PAGES && style !in COVERS && style != BLANK) {
+            com.studynotes.app.pdf.template.TemplateLibrary.paint(
+                canvas = canvas,
+                key = style,
+                widthPx = width,
+                heightPx = height,
+                pageWmm = widthPt * 25.4 / 72.0,
+                pageHmm = heightPt * 25.4 / 72.0,
+                values = com.studynotes.app.pdf.template.TemplateValues(params.orEmpty(), colors.orEmpty()),
+                ink = inks.rule,
+                accent = inks.accent,
+                minLinePx = max(0.7f, min(width, height) / 600f)
+            )
+            return
+        }
         val unit = min(width, height)
         rule.strokeWidth = max(1f, unit / 420f)
         softRule.strokeWidth = max(0.8f, unit / 620f)

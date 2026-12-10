@@ -495,13 +495,20 @@ class ViewerViewModel(
     }
 
     /** Inserts a study page (blank, ruled, squared) at [index] in the page order. */
-    suspend fun insertStudyPageAt(index: Int, style: String, widthPt: Float, heightPt: Float): Boolean {
+    suspend fun insertStudyPageAt(
+        index: Int,
+        style: String,
+        widthPt: Float,
+        heightPt: Float,
+        paper: String? = null,
+        params: Map<String, Double>? = null
+    ): Boolean {
         val current = currentLayout()
         if (current.isEmpty()) return false
         val at = index.coerceIn(0, current.size)
         val pages = ArrayList<PageRef>(current.size + 1)
         pages.addAll(current.subList(0, at))
-        pages.add(PageRef.studyPage(style, widthPt, heightPt))
+        pages.add(PageRef.studyPage(style, widthPt, heightPt, paper, params))
         pages.addAll(current.subList(at, current.size))
         val annotations = snapshotAllAnnotations()
         val moved = HashMap<Int, PageAnnotations>()

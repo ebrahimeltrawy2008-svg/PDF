@@ -1316,7 +1316,7 @@ fun PdfViewerScreen(
     if (showStudyPages) {
         StudyPageDialog(
             onDismiss = { showStudyPages = false },
-            onPick = { style, landscape ->
+            onPick = { style, landscape, paper, params ->
                 showStudyPages = false
                 val at = pendingStudyAt
                 val anchorSize = source?.pageSize(at.coerceIn(0, (pageCount - 1).coerceAtLeast(0)))
@@ -1327,7 +1327,7 @@ fun PdfViewerScreen(
                 val widthPt = if (landscape) longSide else shortSide
                 val heightPt = if (landscape) shortSide else longSide
                 scope.launch {
-                    val done = viewModel.insertStudyPageAt(at, style, widthPt, heightPt)
+                    val done = viewModel.insertStudyPageAt(at, style, widthPt, heightPt, paper, params)
                     if (done) selectedPages = emptySet()
                     snackbarHostState.showSnackbar(
                         context.getString(if (done) R.string.pages_inserted_study else R.string.page_op_failed)

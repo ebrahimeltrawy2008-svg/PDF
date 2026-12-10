@@ -152,13 +152,15 @@ class AppRepository(context: Context, db: AppDatabase) {
         title: String,
         folderId: Long?,
         template: String,
-        landscape: Boolean
+        landscape: Boolean,
+        paper: String? = null,
+        params: Map<String, Double>? = null
     ): Result<DocumentEntity> = withContext(Dispatchers.IO) {
         runCatching {
             val widthPt = if (landscape) 842f else 595f
             val heightPt = if (landscape) 595f else 842f
             val file = writeNoteFile()
-            val pages = listOf(PageRef.studyPage(template, widthPt, heightPt))
+            val pages = listOf(PageRef.studyPage(template, widthPt, heightPt, paper, params))
             val document = DocumentEntity(
                 folderId = folderId,
                 title = title.ifBlank { "Untitled" },

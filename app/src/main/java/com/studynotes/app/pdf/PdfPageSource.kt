@@ -160,6 +160,12 @@ class PdfPageSource(
     /** Page size in PDF points. */
     fun pageSize(index: Int): SizeF = sizes.getOrNull(index) ?: SizeF(595f, 842f)
 
+    /** The colour [index] is papered in: a study page's own, white for a page of a PDF file. */
+    fun pagePaper(index: Int): Int {
+        val ref = refs.getOrNull(index) ?: return Color.WHITE
+        return if (ref.isTemplate) paperInks(ref.paper).paper else Color.WHITE
+    }
+
     fun cached(index: Int, widthPx: Int): Bitmap? {
         val ref = refs.getOrNull(index) ?: return null
         return PageBitmaps.get(keyFor(ref, widthPx))
@@ -280,7 +286,7 @@ class PdfPageSource(
     // ---------- Internals ----------
 
     private fun sizeKey(ref: PageRef): String = if (ref.isTemplate) {
-        "t:${ref.template}:${ref.widthPt}:${ref.heightPt}"
+        "t:${ref.template}:${ref.widthPt}:${ref.heightPt}:${PagePaper.of(ref.paper)}:${ref.params.hashCode()}:${ref.colors.hashCode()}"
     } else {
         "p:${ref.source ?: ""}:${ref.index}"
     }
@@ -386,8 +392,11 @@ class PdfPageSource(
         val heightPt = if (ref.heightPt > 1f) ref.heightPt else 842f
         val height = (widthPx * heightPt / widthPt).roundToInt().coerceAtLeast(1)
         val bitmap = Bitmap.createBitmap(widthPx, height, Bitmap.Config.ARGB_8888)
-        bitmap.eraseColor(Color.WHITE)
-        StudyPageTemplates.draw(Canvas(bitmap), widthPx.toFloat(), height.toFloat(), ref.template)
+        bitmap.eraseColor(paperInks(ref.paper).paper)
+        StudyPageTemplates.draw(
+            Canvas(bitmap), widthPx.toFloat(), height.toFloat(), ref.template, ref.paper,
+            widthPt, heightPt, ref.params, ref.colors
+        )
         bitmap
     } catch (e: OutOfMemoryError) {
         PageBitmaps.evictAll()
@@ -407,10 +416,13 @@ class PdfPageSource(
         val widthPt = if (ref.widthPt > 1f) ref.widthPt else 595f
         val heightPt = if (ref.heightPt > 1f) ref.heightPt else 842f
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        bitmap.eraseColor(Color.WHITE)
+        bitmap.eraseColor(paperInks(ref.paper).paper)
         val canvas = Canvas(bitmap)
         canvas.translate(-left.toFloat(), -top.toFloat())
-        StudyPageTemplates.draw(canvas, pageScreenWidth, pageScreenWidth * heightPt / widthPt, ref.template)
+        StudyPageTemplates.draw(
+            canvas, pageScreenWidth, pageScreenWidth * heightPt / widthPt, ref.template, ref.paper,
+            widthPt, heightPt, ref.params, ref.colors
+        )
         bitmap
     } catch (e: OutOfMemoryError) {
         PageBitmaps.evictAll()
@@ -428,7 +440,7 @@ class PdfPageSource(
     }
 
     private fun keyFor(ref: PageRef, widthPx: Int): String = if (ref.isTemplate) {
-        "$uri|t:${ref.template}:${ref.widthPt}:${ref.heightPt}@$widthPx"
+        "$uri|t:${ref.template}:${ref.widthPt}:${ref.heightPt}:${PagePaper.of(ref.paper)}:${ref.params.hashCode()}:${ref.colors.hashCode()}@$widthPx"
     } else {
         "$uri|p:${ref.source ?: ""}:${ref.index}@$widthPx"
     }

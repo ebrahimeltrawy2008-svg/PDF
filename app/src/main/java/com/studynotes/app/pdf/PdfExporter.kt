@@ -62,6 +62,8 @@ object PdfExporter {
                     ).create()
                     val outPage = document.startPage(info)
                     val canvas = outPage.canvas
+                    // A study page's own paper under its image, so a dark page exports dark to its edges.
+                    white.color = source.pagePaper(index)
                     canvas.drawRect(0f, 0f, widthPt, heightPt, white)
                     if (bitmap != null) {
                         canvas.drawBitmap(bitmap, null, RectF(0f, 0f, widthPt, heightPt), bitmapPaint)
