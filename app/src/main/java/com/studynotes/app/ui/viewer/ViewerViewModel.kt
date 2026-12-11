@@ -652,9 +652,12 @@ class ViewerViewModel(
             lastPage = landing,
             bookmarks = remappedBookmarks(previousLayout, pages)
         )
-        // The panel has a new layout cache key. Persist its invalidation once, not once per page.
-        _thumbDirty.value = pages.indices.toSet()
-        writeThumbDirty(_thumbDirty.value)
+        // A new arrangement does not change any page's picture, so the panel keeps every thumbnail it
+        // already has. Only the pages still waiting to be redrawn follow their page to its new place.
+        val remap = pageRemap(previousLayout, pages)
+        val carried = _thumbDirty.value.mapNotNull { old -> remap[old] }.toSet()
+        _thumbDirty.value = carried
+        writeThumbDirty(carried)
         return true
     }
 

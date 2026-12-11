@@ -1195,6 +1195,7 @@ fun PdfViewerScreen(
                     expanded = pagesExpanded,
                     clipboardCount = clipboardCount,
                     cacheKey = "$documentId:$appliedLayoutToken:$pageCount",
+                    documentKey = documentId.toString(),
                     layoutToken = appliedLayoutToken,
                     thumbDirty = thumbDirty,
                     onPageAnnotations = { page -> viewModel.annotationsFor(page) },

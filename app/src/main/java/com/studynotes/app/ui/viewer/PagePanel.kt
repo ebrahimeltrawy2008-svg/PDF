@@ -84,6 +84,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.studynotes.app.pdf.PageComposer
+import com.studynotes.app.pdf.PageRef
 import com.studynotes.app.data.model.PageAnnotations
 import com.studynotes.app.R
 import com.studynotes.app.pdf.PdfPageSource
@@ -104,6 +105,22 @@ private const val THUMB_WIDTH_PX = 260
  * that has not changed. The directory is capped and pruned, and any file problem just falls back to
  * drawing the page again.
  */
+/** A page's own identity: the same string for a page whatever place it holds in the document. */
+private fun thumbKeyFor(documentKey: String, ref: PageRef?): String {
+    if (ref == null) return "$documentKey|none"
+    return buildString {
+        append(documentKey).append('|')
+        append(ref.kind).append('|')
+        append(ref.source ?: "").append('|')
+        append(ref.index).append('|')
+        append(ref.template ?: "").append('|')
+        append(ref.widthPt).append('x').append(ref.heightPt).append('|')
+        append(ref.paper ?: "").append('|')
+        append(ref.params?.hashCode() ?: 0).append('|')
+        append(ref.colors?.hashCode() ?: 0)
+    }
+}
+
 private object PageThumbs {
     private const val DISK_BUDGET_BYTES = 24L * 1024 * 1024
     private const val DISK_MAX_FILES = 600
@@ -211,6 +228,7 @@ fun PagePanel(
     expanded: Boolean,
     clipboardCount: Int,
     cacheKey: String,
+    documentKey: String,
     layoutToken: Int,
     thumbDirty: Set<Int>,
     onPageAnnotations: suspend (Int) -> PageAnnotations?,
@@ -233,16 +251,34 @@ fun PagePanel(
 ) {
     var selecting by rememberSaveable(cacheKey) { mutableStateOf(false) }
     var order by remember(cacheKey, pageCount) { mutableStateOf((0 until pageCount).toList()) }
+    // The order the current gesture works on. A reorder from the previous gesture lands as a new
+    // cacheKey, which resets [order]; without this snapshot the page under the finger would be
+    // rebound to another page halfway through the drag.
+    var dragOrder by remember { mutableStateOf<List<Int>?>(null) }
+    val shownOrder = dragOrder ?: order
     var draggingSlot by remember { mutableStateOf(-1) }
     var draggingPage by remember { mutableIntStateOf(-1) }
     var dragOffset by remember { mutableStateOf(Offset.Zero) }
     var pointer by remember { mutableStateOf(Offset.Zero) }
     var gridHeight by remember { mutableIntStateOf(0) }
-    // The title's own room, so it can shrink to fit when the panel is narrow and grow back when it is not.
+    // The title's own room, measured so the word can be sized to fit instead of being clipped.
     var titleRoom by remember { mutableIntStateOf(0) }
-    var titleScale by remember { mutableFloatStateOf(1f) }
-    LaunchedEffect(titleRoom) {
-        if (titleRoom > 0) titleScale = 1f
+    val titleMeasurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val titleStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+    val titleText = stringResource(R.string.pages_title)
+    val titleNeeded = remember(titleText, titleStyle, titleRoom) {
+        if (titleRoom <= 0) 0f else titleMeasurer.measure(
+            text = androidx.compose.ui.text.AnnotatedString(titleText),
+            style = titleStyle,
+            maxLines = 1,
+            softWrap = false
+        ).size.width.toFloat()
+    }
+    // One step, not a layout loop: the whole word at the largest size that still fits its column.
+    val titleScale = if (titleNeeded > 0f && titleNeeded > titleRoom) {
+        (titleRoom / titleNeeded).coerceAtLeast(0.6f)
+    } else {
+        1f
     }
 
     val widthFraction by animateFloatAsState(
@@ -265,7 +301,13 @@ fun PagePanel(
     // away wait until he scrolls to them, and a page that was not edited is never drawn again.
 
     val context = androidx.compose.ui.platform.LocalContext.current
-    val thumbs = remember(cacheKey) { androidx.compose.runtime.mutableStateMapOf<Int, Bitmap>() }
+    // Thumbnails are keyed by the page itself, not by the document's arrangement, so a move only
+    // changes the order of the cells and never throws away a picture that is still correct.
+    // The pages in the document's own order, so every cell can be keyed by the page itself rather
+    // than by its place in the list: a move then only reorders cells, it never rebinds one.
+    val refs = remember(source, layoutToken) { source?.pageOrder().orEmpty() }
+    val thumbs = remember(documentKey) { androidx.compose.runtime.mutableStateMapOf<String, Bitmap>() }
+    fun pageKeyOf(page: Int): String = thumbKeyFor(documentKey, refs.getOrNull(page))
     val pending = remember(cacheKey) { mutableSetOf<Int>() }
     val signal = remember(cacheKey) { Channel<Unit>(Channel.CONFLATED) }
     val dirtyNow by rememberUpdatedState(thumbDirty)
@@ -289,12 +331,13 @@ fun PagePanel(
                     pending.remove(next)
                     next
                 } ?: break
-                if (thumbs[page] == null) {
+                val pageKey = thumbKeyFor(documentKey, pageSource.pageOrder().getOrNull(page))
+                if (thumbs[pageKey] == null) {
                     // The picture already stored for this page, so something shows straight away.
-                    PageThumbs.cached(context, cacheKey, page, THUMB_WIDTH_PX)?.let { thumbs[page] = it }
+                    PageThumbs.cached(context, pageKey, 0, THUMB_WIDTH_PX)?.let { thumbs[pageKey] = it }
                 }
                 val edited = page in dirtyNow
-                if (!edited && thumbs[page] != null) continue
+                if (!edited && thumbs[pageKey] != null) continue
                 // The page order has to be the one on screen before anything is drawn, or the picture
                 // stored for this page would be the page that used to be in its place.
                 pageSource.awaitLayout(layoutToken)
@@ -303,8 +346,8 @@ fun PagePanel(
                     PageComposer.render(context, pageSource, page, THUMB_WIDTH_PX, drawing)
                 }.getOrNull() ?: continue
                 if (pageSource.layoutVersion != layoutToken) continue
-                PageThumbs.store(context, cacheKey, page, THUMB_WIDTH_PX, drawn)
-                thumbs[page] = drawn
+                PageThumbs.store(context, pageKey, 0, THUMB_WIDTH_PX, drawn)
+                thumbs[pageKey] = drawn
                 if (edited) onThumbDrawn(page)
             }
         }
@@ -322,9 +365,9 @@ fun PagePanel(
         val from = items.firstOrNull { it.index == draggingSlot } ?: return
         val to = items.firstOrNull { it.index == target } ?: return
         val shift = Offset((to.offset.x - from.offset.x).toFloat(), (to.offset.y - from.offset.y).toFloat())
-        val list = order.toMutableList()
+        val list = (dragOrder ?: order).toMutableList()
         list.add(target, list.removeAt(draggingSlot))
-        order = list
+        dragOrder = list
         draggingSlot = target
         dragOffset -= shift
     }
@@ -341,17 +384,16 @@ fun PagePanel(
 
     fun finishDrag() {
         val moved = draggingPage
-        val finalOrder = order
+        val finalOrder = dragOrder ?: order
+        dragOrder = null
         draggingSlot = -1
         draggingPage = -1
         dragOffset = Offset.Zero
-        if (moved >= 0 && finalOrder.indices.any { finalOrder[it] != it }) {
-            onReorder(finalOrder, moved)
-            // The document now holds that order. Keeping the local permutation on top of it would
-            // apply the move twice, which shows as the two pages swapping their pictures and numbers
-            // and as a tap opening the other page.
-            order = (0 until pageCount).toList()
-        }
+        // The document owns the order now, so the panel keeps none of its own: a leftover
+        // permutation would be applied a second time on top of the document's, which shows as the
+        // two pages swapping their pictures and numbers and as a tap opening the other page.
+        order = (0 until pageCount).toList()
+        if (moved >= 0 && finalOrder.indices.any { finalOrder[it] != it }) onReorder(finalOrder, moved)
     }
 
     GlassSurface(
@@ -368,24 +410,15 @@ fun PagePanel(
                     .fillMaxWidth()
                     .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Column(Modifier.weight(1f).onSizeChanged { titleRoom = it.width }) {
                     Text(
-                        text = stringResource(R.string.pages_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontSize = MaterialTheme.typography.titleMedium.fontSize * titleScale,
-                        lineHeight = MaterialTheme.typography.titleMedium.lineHeight * titleScale,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
-                        // A narrow portrait panel leaves this column a few dp short and the last letter
-                        // of the word is cut off. The title steps its size down until it fits whole.
-                        onTextLayout = { result ->
-                            if (result.hasVisualOverflow && titleScale > 0.7f) {
-                                titleScale = (titleScale - 0.05f).coerceAtLeast(0.7f)
-                            }
-                        }
+                        text = titleText,
+                        style = titleStyle,
+                        fontSize = titleStyle.fontSize * titleScale,
+                        lineHeight = titleStyle.lineHeight * titleScale,
+                        maxLines = 1
                     )
                     Text(
                         text = when {
@@ -456,8 +489,11 @@ fun PagePanel(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                items(count = order.size, key = { order[it] }) { slot ->
-                    val page = order[slot]
+                items(
+                    count = shownOrder.size,
+                    key = { slot -> thumbKeyFor(documentKey, refs.getOrNull(shownOrder[slot])) }
+                ) { slot ->
+                    val page = shownOrder[slot]
                     val dragging = slot == draggingSlot
                     PageCell(
                         source = source,
@@ -467,7 +503,7 @@ fun PagePanel(
                         isCurrent = page == currentPage,
                         isSelected = page in selected,
                         canPaste = clipboardCount > 0,
-                        bitmap = thumbs[page],
+                        bitmap = thumbs[pageKeyOf(page)],
                         marks = bookmarkColors[page].orEmpty(),
                         onRequest = { requestThumb(page) },
                         onBookmarks = { onBookmarks(page) },
@@ -487,7 +523,7 @@ fun PagePanel(
                             .pointerInput(page) {
                                 detectDragGesturesAfterLongPress(
                                     onDragStart = { local ->
-                                        val slotNow = order.indexOf(page)
+                                        val slotNow = shownOrder.indexOf(page)
                                         if (slotNow < 0) return@detectDragGesturesAfterLongPress
                                         val item = gridState.layoutInfo.visibleItemsInfo
                                             .firstOrNull { it.index == slotNow }
@@ -497,6 +533,7 @@ fun PagePanel(
                                         )
                                         draggingSlot = slotNow
                                         draggingPage = page
+                                        dragOrder = order
                                         dragOffset = Offset.Zero
                                     },
                                     onDrag = { change, amount ->
