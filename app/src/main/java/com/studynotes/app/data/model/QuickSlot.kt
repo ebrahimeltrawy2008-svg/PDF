@@ -50,7 +50,7 @@ fun ToolState.withSlot(slot: QuickSlot): ToolState = when (slot.tool) {
             highlighterStraight = slot.straight ?: highlighterStraight,
             highlighterInverse = slot.inverse ?: highlighterInverse,
             highlighterZoomLock = slot.zoomLock ?: highlighterZoomLock,
-            penStabilization = slot.stabilization ?: penStabilization
+            highlighterStabilization = slot.stabilization ?: highlighterStabilization
         )
     ToolMode.ERASER -> copy(mode = slot.tool, eraserWidth = slot.size)
     ToolMode.LASER -> copy(mode = slot.tool, laserColorArgb = slot.colorArgb)
@@ -70,7 +70,7 @@ fun ToolState.toSlot(): QuickSlot = when (mode) {
         mode, highlighterColorArgb, highlighterWidth,
         intensity = highlighterIntensity, straight = highlighterStraight,
         inverse = highlighterInverse, zoomLock = highlighterZoomLock,
-        stabilization = penStabilization
+        stabilization = highlighterStabilization
     )
     ToolMode.ERASER -> QuickSlot(mode, 0xFF000000.toInt(), eraserWidth)
     ToolMode.LASER -> QuickSlot(mode, laserColorArgb, 0f)
@@ -112,7 +112,7 @@ fun QuickSlot.filledFrom(toolState: ToolState): QuickSlot = when (tool) {
         straight = straight ?: toolState.highlighterStraight,
         inverse = inverse ?: toolState.highlighterInverse,
         zoomLock = zoomLock ?: toolState.highlighterZoomLock,
-        stabilization = stabilization ?: toolState.penStabilization
+        stabilization = stabilization ?: toolState.highlighterStabilization
     )
     else -> this
 }

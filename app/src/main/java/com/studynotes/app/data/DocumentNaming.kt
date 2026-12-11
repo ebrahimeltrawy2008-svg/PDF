@@ -1,6 +1,5 @@
 package com.studynotes.app.data
 
-import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import java.io.ByteArrayOutputStream
@@ -46,15 +45,34 @@ object DocumentNaming {
      * the sending app offered names it.
      */
     fun resolve(
-        resolver: ContentResolver,
         uri: Uri,
         providerName: String?,
         hints: Hints?,
         localCopy: File?
+    ): String = resolveName(
+        providerName = providerName,
+        lastPathSegment = uri.lastPathSegment,
+        hints = hints,
+        embeddedTitle = localCopy?.let { pdfTitle(it) },
+        fallback = "Untitled"
+    )
+
+    /**
+     * The same order for any file the app takes in: the provider's display name, the uri's last
+     * segment, what the sending app put beside the file, then the title the file carries itself.
+     * A PDF has that title in its info dictionary; an audio file has it in its tags. [fallback] is
+     * used only when nothing at all named the file.
+     */
+    fun resolveName(
+        providerName: String?,
+        lastPathSegment: String?,
+        hints: Hints?,
+        embeddedTitle: String?,
+        fallback: String
     ): String {
         val offered = ArrayList<String?>(8)
         offered.add(providerName)
-        offered.add(uri.lastPathSegment)
+        offered.add(lastPathSegment)
         hints?.let {
             offered.add(it.title)
             offered.add(it.clipLabel)
@@ -63,11 +81,11 @@ object DocumentNaming {
         }
         offered.firstOrNull { it != null && isRealName(it) }?.let { return clean(it) }
 
-        localCopy?.let { file -> pdfTitle(file)?.let { if (isRealName(it)) return clean(it) } }
+        if (embeddedTitle != null && isRealName(embeddedTitle)) return clean(embeddedTitle)
 
         // Nothing here named the file, so keep what the provider said even when it is only a number.
-        val fallback = offered.firstOrNull { !it.isNullOrBlank() } ?: "Untitled"
-        return clean(fallback)
+        val keep = offered.firstOrNull { !it.isNullOrBlank() } ?: fallback
+        return clean(keep)
     }
 
     /** True when [raw] reads like a name a person would recognise, not a number a provider made up. */

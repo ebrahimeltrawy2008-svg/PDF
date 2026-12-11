@@ -19,7 +19,10 @@ android {
         // Every CI run gets a higher versionCode, so a new build always installs over the previous one.
         val runNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         versionCode = runNumber
-        versionName = "1.0.$runNumber"
+        // The name of the release comes from the workflow, which counts the releases of the current
+        // line (1.1.0, 1.1.1, 1.1.2, ...). A local build without that variable keeps the old name.
+        val releaseName = System.getenv("RELEASE_VERSION")?.trim()?.takeIf { it.isNotEmpty() }
+        versionName = releaseName ?: "1.0.$runNumber"
         vectorDrawables {
             useSupportLibrary = true
         }

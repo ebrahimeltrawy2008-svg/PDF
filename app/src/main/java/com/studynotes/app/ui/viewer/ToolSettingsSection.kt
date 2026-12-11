@@ -46,7 +46,11 @@ internal fun ToolSettingsSection(
     val track = if (dark) Color(0x33FFFFFF) else Color(0x33000000)
     val accent = MaterialTheme.colorScheme.primary
     val alpha = ((slot.colorArgb ushr 24) and 0xFF).let { if (it == 0) 255 else it } / 255f
-    val stabilization = slot.stabilization ?: toolState.penStabilization
+    val stabilization = slot.stabilization ?: if (slot.tool == ToolMode.HIGHLIGHTER) {
+        toolState.highlighterStabilization
+    } else {
+        toolState.penStabilization
+    }
     val neon = slot.neon ?: toolState.penNeon
     val neonStrength = slot.neonStrength ?: toolState.penNeonStrength
     val scale = slot.scale ?: toolState.penScale

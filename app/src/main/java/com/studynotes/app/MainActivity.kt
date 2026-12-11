@@ -78,7 +78,7 @@ class MainActivity : ComponentActivity() {
         ioScope.launch {
             val mime = declaredType ?: runCatching { contentResolver.getType(uri) }.getOrNull()
             if (mime?.startsWith("audio/") == true || mime == "application/ogg") {
-                app.recorder.import(uri)
+                app.recorder.import(uri, nameHints)
                     .onSuccess { name ->
                         Toast.makeText(
                             this@MainActivity,

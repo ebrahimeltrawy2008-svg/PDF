@@ -689,6 +689,10 @@ class ViewerViewModel(
     // ---------- Persistence ----------
 
     private fun markDirty(pageIndex: Int) {
+        // The page is being edited now, so the snapshot taken before the last page change is stale.
+        // Keeping it would let "undo" write the old drawing back over the new ink.
+        undoAnnotations = null
+        _canUndoPages.value = false
         dirtyPages.add(pageIndex)
         markThumbDirty(pageIndex)
         saveJobs[pageIndex]?.cancel()

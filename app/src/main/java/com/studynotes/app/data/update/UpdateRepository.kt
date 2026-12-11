@@ -50,6 +50,9 @@ fun isNewerVersion(candidate: String, current: String): Boolean {
     return false
 }
 
+/** "1.1.0.512" -> "1.1.0": the version proper, without the build number a tag may carry after it. */
+internal fun versionCore(version: String): String = versionNumbers(version).take(3).joinToString(".")
+
 /** "v1.0.42" -> [1, 0, 42] */
 internal fun versionNumbers(version: String): List<Int> =
     version.trim()
@@ -58,8 +61,15 @@ internal fun versionNumbers(version: String): List<Int> =
         .split('.', '-', '+', '_')
         .mapNotNull { part -> part.takeWhile { it.isDigit() }.takeIf { it.isNotEmpty() }?.toIntOrNull() }
 
-/** The last number of the tag is the versionCode, because the build sets versionName "1.0.N" and versionCode N. */
-private fun versionCodeOf(versionName: String): Int? = versionNumbers(versionName).lastOrNull()
+/**
+ * The last number of the tag is the versionCode only for the 1.0.N line, where the build set
+ * versionName "1.0.N" and versionCode N. From 1.1.0 on, the patch number counts the releases and the
+ * versionCode comes from the build run, so a tag cannot state it and the version name alone decides.
+ */
+private fun versionCodeOf(versionName: String): Int? {
+    val numbers = versionNumbers(versionName)
+    return if (numbers.size == 3 && numbers[0] == 1 && numbers[1] == 0) numbers[2] else null
+}
 
 class UpdateRepository(private val context: Context) {
 

@@ -1609,7 +1609,11 @@ class DocumentView @JvmOverloads constructor(
         var ny = py / ph
         // A quadratic response: a quarter of the slider already steadies the line noticeably, and the
         // top of the range is heavy. The floor keeps the nib from lagging so far behind it feels broken.
-        val smoothing = toolState.penStabilization.coerceIn(0f, 0.95f)
+        val smoothing = (if (toolState.mode == ToolMode.HIGHLIGHTER) {
+            toolState.highlighterStabilization
+        } else {
+            toolState.penStabilization
+        }).coerceIn(0f, 0.95f)
         val follow = max(0.05f, (1f - smoothing) * (1f - smoothing))
         if (last != null && smoothing > 0f) {
             nx = last.x + (nx - last.x) * follow

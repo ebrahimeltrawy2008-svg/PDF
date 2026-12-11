@@ -307,7 +307,7 @@
     <string name="highlighter_settings_straight">خط مستقيم</string>
     <string name="highlighter_settings_inverse">معكوس (يفتّح الصفحات الغامقة)</string>
     <string name="highlighter_settings_zoom_lock">حجم ثابت على الشاشة</string>
-    <string name="highlighter_settings_stabilization">التثبيت</string>
+    <string name="highlighter_settings_stabilization">الثبات</string>
 
     <string name="quick_settings_pen">إعدادات القلم</string>
     <string name="quick_settings_highlighter">إعدادات الهايلايتر</string>

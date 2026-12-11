@@ -70,7 +70,9 @@ internal fun HighlighterPanel(
         )
         Spacer(Modifier.height(8.dp))
 
-        // A page-like sample with the highlight laid over it, blended the way the real stroke is.
+        // A page-like sample split like the pen's preview: paper on the left, a dark page on the
+        // right, so the highlight can be judged on both before drawing. Both halves use the blend
+        // the current setting gives, so the sample shows the real result on either paper.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -80,34 +82,51 @@ internal fun HighlighterPanel(
             Canvas(Modifier.fillMaxWidth().height(64.dp)) {
                 val w = size.width
                 val h = size.height
+                val half = w / 2f
                 val band = (toolState.highlighterWidth * 1.6f).coerceIn(4f, h * 0.7f)
                 val strength = toolState.highlighterIntensity.coerceIn(0.1f, 1f)
                 drawIntoCanvas { c ->
                     val nc = c.nativeCanvas
-                    nc.drawColor(if (dark) 0xFF14161B.toInt() else 0xFFFFFFFF.toInt())
-                    // Two lines of sample text, drawn as bars so the blend can be judged.
-                    val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = if (dark) 0xFFD7DBE2.toInt() else 0xFF2A2E35.toInt()
-                    }
+                    val paper = Paint().apply { color = 0xFFFFFFFF.toInt() }
+                    nc.drawRect(0f, 0f, half, h, paper)
+                    paper.color = 0xFF14161B.toInt()
+                    nc.drawRect(half, 0f, w, h, paper)
+
+                    val barPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+                    val bandPaint = Paint(Paint.ANTI_ALIAS_FLAG)
                     val barH = h * 0.055f
                     val line1 = h * 0.34f
                     val line2 = h * 0.66f
-                    var x = w * 0.08f
                     val seg = w * 0.16f
-                    while (x < w * 0.9f) {
-                        nc.drawRoundRect(x, line1, (x + seg).coerceAtMost(w * 0.9f), line1 + barH, barH, barH, barPaint)
-                        nc.drawRoundRect(x, line2, (x + seg * 0.85f).coerceAtMost(w * 0.9f), line2 + barH, barH, barH, barPaint)
-                        x += seg * 1.18f
-                    }
-                    // The highlight itself: the same colour at the same strength, same blend.
-                    val bandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = ink.copy(alpha = strength).toArgb()
-                        xfermode = PorterDuffXfermode(
-                            if (toolState.highlighterInverse) PorterDuff.Mode.SCREEN else PorterDuff.Mode.MULTIPLY
+                    val bandTop = line1 - barH * 1.4f
+
+                    fun drawHalf(left: Float, right: Float, barColor: Int, mode: PorterDuff.Mode) {
+                        val saved = nc.save()
+                        nc.clipRect(left, 0f, right, h)
+                        // Two lines of sample text, drawn as bars so the blend can be judged.
+                        barPaint.color = barColor
+                        var x = left + w * 0.02f
+                        while (x < right - seg * 0.25f) {
+                            val end1 = (x + seg).coerceAtMost(right - w * 0.02f)
+                            nc.drawRoundRect(x, line1, end1, line1 + barH, barH, barH, barPaint)
+                            nc.drawRoundRect(x, line2, (x + seg * 0.85f).coerceAtMost(right - w * 0.02f), line2 + barH, barH, barH, barPaint)
+                            x += seg * 1.18f
+                        }
+                        // The highlight itself: the same colour at the same strength, blended for this paper.
+                        bandPaint.color = ink.copy(alpha = strength).toArgb()
+                        bandPaint.xfermode = PorterDuffXfermode(mode)
+                        // Drawn across the whole sample and clipped to this half, so the two
+                        // halves meet without a seam down the middle.
+                        nc.drawRoundRect(
+                            w * 0.01f, bandTop, w * 0.99f, bandTop + band,
+                            band * 0.4f, band * 0.4f, bandPaint
                         )
+                        nc.restoreToCount(saved)
                     }
-                    val top = line1 - barH * 1.4f
-                    nc.drawRoundRect(w * 0.06f, top, w * 0.94f, top + band, band * 0.4f, band * 0.4f, bandPaint)
+
+                    val mode = if (toolState.highlighterInverse) PorterDuff.Mode.SCREEN else PorterDuff.Mode.MULTIPLY
+                    drawHalf(0f, half, 0xFF2A2E35.toInt(), mode)
+                    drawHalf(half, w, 0xFFD7DBE2.toInt(), mode)
                 }
             }
         }
@@ -168,13 +187,13 @@ internal fun HighlighterPanel(
 
             SettingSlider(
                 name = stringResource(R.string.highlighter_settings_stabilization),
-                value = toolState.penStabilization,
+                value = toolState.highlighterStabilization,
                 range = 0f..0.9f,
-                label = (toolState.penStabilization * 100f).roundToInt().toString() + "%",
+                label = (toolState.highlighterStabilization * 100f).roundToInt().toString() + "%",
                 textColor = label,
                 accent = accent,
                 track = track
-            ) { onToolUpdate { state -> state.copy(penStabilization = it) } }
+            ) { onToolUpdate { state -> state.copy(highlighterStabilization = it) } }
         }
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {

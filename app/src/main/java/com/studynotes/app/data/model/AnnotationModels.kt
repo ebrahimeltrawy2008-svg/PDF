@@ -173,6 +173,9 @@ data class ToolState(
     val highlighterZoomLock: Boolean = false,
     /** Highlighter: lighten a dark page (SCREEN blend) instead of darkening a light one. */
     val highlighterInverse: Boolean = false,
+    /** Highlighter: how much the band is smoothed while drawing, 0 = raw, 0.9 = very smooth.
+     *  Kept apart from [penStabilization] so steadying the marker never steadies the pen. */
+    val highlighterStabilization: Float = 0.25f,
     /** How far a neon stroke's halo reaches and how bright it is, 0..1. */
     val penNeonStrength: Float = 0.6f,
     /** Style every new text box starts with; the text panel edits it too. */

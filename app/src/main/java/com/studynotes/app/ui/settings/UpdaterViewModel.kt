@@ -13,6 +13,7 @@ import com.studynotes.app.data.update.UpdateException
 import com.studynotes.app.data.update.UpdateInfo
 import com.studynotes.app.data.update.UpdateRepository
 import com.studynotes.app.data.update.isNewerVersion
+import com.studynotes.app.data.update.versionCore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -106,13 +107,16 @@ class UpdaterViewModel(private val repository: UpdateRepository) : ViewModel() {
     }
 
     /**
-     * The tag "v1.0.42" means versionName "1.0.42" and versionCode 42, so both are compared.
-     * The versionCode check also stops Android from refusing a downgrade later.
+     * The name decides, number by number. A tag of the old "v1.0.42" line also states the versionCode
+     * (42), so that is checked too; from 1.1.0 on the tag carries no versionCode and the name is enough.
      */
     private fun isNewer(release: UpdateInfo): Boolean {
-        val remoteCode = release.versionCode
-        if (remoteCode != null && remoteCode <= BuildConfig.VERSION_CODE) return false
-        return isNewerVersion(release.versionName, BuildConfig.VERSION_NAME)
+        // A tag may carry the build number after the version ("v1.1.0.512"), so installs from the old
+        // 1.0.x line can compare it. The version itself is the first three numbers, and the build
+        // number after them must not make the same release look newer than itself.
+        if (!isNewerVersion(versionCore(release.versionName), versionCore(BuildConfig.VERSION_NAME))) return false
+        val remoteCode = release.versionCode ?: return true
+        return remoteCode > BuildConfig.VERSION_CODE
     }
 
     private fun Throwable.toUpdateError(): UpdateError =

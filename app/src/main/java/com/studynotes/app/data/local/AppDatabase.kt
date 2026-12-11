@@ -84,6 +84,31 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * The five starting categories a brand-new install should have. A new database file never runs
+         * MIGRATION_4_5, so the same rows are written here when the file is first created. This runs
+         * once, on creation only, so a library that already has categories is never touched.
+         */
+        private val SEED_CATEGORIES = listOf(
+            "مهم" to -2074041,
+            "مراجعة" to -12615745,
+            "سؤال" to -2055378,
+            "حفظ" to -11624861,
+            "توقف" to -7704641
+        )
+
+        private val SEED_ON_CREATE = object : RoomDatabase.Callback() {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                super.onCreate(db)
+                SEED_CATEGORIES.forEachIndexed { position, (name, color) ->
+                    db.execSQL(
+                        "INSERT INTO bookmark_categories (name, color, position) VALUES (?, ?, ?)",
+                        arrayOf<Any>(name, color, position)
+                    )
+                }
+            }
+        }
+
         private val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE documents ADD COLUMN pageLayout TEXT")
@@ -108,7 +133,10 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "studynotes.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addCallback(SEED_ON_CREATE)
+                    .build()
+                    .also { instance = it }
             }
     }
 }

@@ -4,11 +4,13 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import com.studynotes.app.data.DocumentNaming
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -135,10 +137,9 @@ class RecordingPlayer(context: Context) {
      * Copies a recording handed over by another app into the app's storage and loads it.
      * Returns the name shown in the bar.
      */
-    suspend fun import(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun import(uri: Uri, hints: DocumentNaming.Hints? = null): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val dir = recordingsDir().apply { mkdirs() }
-            val target = File(dir, uniqueName(fileNameFor(queryDisplayName(uri), uri)))
             val temp = File(dir, TEMP_NAME)
             try {
                 val input = appContext.contentResolver.openInputStream(uri)
@@ -149,6 +150,17 @@ class RecordingPlayer(context: Context) {
                 temp.delete()
                 throw e
             }
+            // The copy is on disk now, so its own tags can be read for a name when the share offered
+            // none. A recording handed over by another app often arrives named after a number.
+            val displayName = queryDisplayName(uri)
+            val title = DocumentNaming.resolveName(
+                providerName = displayName,
+                lastPathSegment = uri.lastPathSegment,
+                hints = hints,
+                embeddedTitle = taggedTitle(temp),
+                fallback = "recording"
+            )
+            val target = File(dir, uniqueName(fileNameFor(title, displayName, uri)))
             if (target.exists()) target.delete()
             if (!temp.renameTo(target)) {
                 temp.copyTo(target, overwrite = true)
@@ -416,16 +428,32 @@ class RecordingPlayer(context: Context) {
             }
     }.getOrNull()
 
-    private fun fileNameFor(displayName: String?, uri: Uri): String {
-        val raw = displayName?.takeIf { it.isNotBlank() } ?: "recording"
-        val cleaned = raw.replace(Regex("[\\\\/:*?\"<>|\\n\\r\\t]"), "_").trim().take(80)
-        val base = cleaned.ifBlank { "recording" }
-        if (base.contains('.')) return base
+    /**
+     * The stored file name: the resolved name plus the extension the shared file carried. The
+     * extension comes from the display name first, then from the type the provider reports.
+     */
+    private fun fileNameFor(base: String, displayName: String?, uri: Uri): String {
+        val cleaned = base.replace(Regex("[\\\\/:*?\"<>|\\n\\r\\t]"), "_").trim().take(80)
+        val name = cleaned.ifBlank { "recording" }
+        if (name.contains('.')) return name
+        val fromDisplay = displayName?.substringAfterLast('.', "")?.takeIf { it.isNotBlank() && it.length <= 5 }
         val mime = appContext.contentResolver.getType(uri)
-        val extension = mime?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+        val extension = fromDisplay
+            ?: mime?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
             ?: uri.lastPathSegment?.substringAfterLast('.', "")
-        return if (!extension.isNullOrBlank() && extension.length <= 5) "$base.$extension" else base
+        return if (!extension.isNullOrBlank() && extension.length <= 5) "$name.$extension" else name
     }
+
+    /** The title an audio file carries in its own tags, when it has one. */
+    private fun taggedTitle(file: File): String? = runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() }
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }.getOrNull()
 
     private fun uniqueName(name: String): String {
         val dir = recordingsDir()
