@@ -56,6 +56,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -237,6 +238,12 @@ fun PagePanel(
     var dragOffset by remember { mutableStateOf(Offset.Zero) }
     var pointer by remember { mutableStateOf(Offset.Zero) }
     var gridHeight by remember { mutableIntStateOf(0) }
+    // The title's own room, so it can shrink to fit when the panel is narrow and grow back when it is not.
+    var titleRoom by remember { mutableIntStateOf(0) }
+    var titleScale by remember { mutableFloatStateOf(1f) }
+    LaunchedEffect(titleRoom) {
+        if (titleRoom > 0) titleScale = 1f
+    }
 
     val widthFraction by animateFloatAsState(
         targetValue = if (expanded) 1f else 0.46f,
@@ -338,7 +345,13 @@ fun PagePanel(
         draggingSlot = -1
         draggingPage = -1
         dragOffset = Offset.Zero
-        if (moved >= 0 && finalOrder.indices.any { finalOrder[it] != it }) onReorder(finalOrder, moved)
+        if (moved >= 0 && finalOrder.indices.any { finalOrder[it] != it }) {
+            onReorder(finalOrder, moved)
+            // The document now holds that order. Keeping the local permutation on top of it would
+            // apply the move twice, which shows as the two pages swapping their pictures and numbers
+            // and as a tap opening the other page.
+            order = (0 until pageCount).toList()
+        }
     }
 
     GlassSurface(
@@ -357,12 +370,22 @@ fun PagePanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f).onSizeChanged { titleRoom = it.width }) {
                     Text(
                         text = stringResource(R.string.pages_title),
                         style = MaterialTheme.typography.titleMedium,
+                        fontSize = MaterialTheme.typography.titleMedium.fontSize * titleScale,
+                        lineHeight = MaterialTheme.typography.titleMedium.lineHeight * titleScale,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false,
+                        // A narrow portrait panel leaves this column a few dp short and the last letter
+                        // of the word is cut off. The title steps its size down until it fits whole.
+                        onTextLayout = { result ->
+                            if (result.hasVisualOverflow && titleScale > 0.7f) {
+                                titleScale = (titleScale - 0.05f).coerceAtLeast(0.7f)
+                            }
+                        }
                     )
                     Text(
                         text = when {

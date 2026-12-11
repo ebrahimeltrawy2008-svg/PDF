@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
@@ -74,7 +73,7 @@ fun PageBookmarksDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.bookmark_page_title, page + 1)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column {
                 categories.forEach { category ->
                     Row(
                         modifier = Modifier
@@ -199,7 +198,7 @@ fun BookmarksListDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.bookmarks_title)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column {
                 if (used.isEmpty()) {
                     Text(
                         text = stringResource(R.string.bookmarks_empty),
