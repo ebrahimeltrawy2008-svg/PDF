@@ -50,6 +50,15 @@ object TemplateLibrary {
     private const val EXT = ".xtemplate"
     private const val MAX_PICTURE_SIDE = 2048
 
+    /** The names the user gave the imported templates, and the page of a PDF each one shows. */
+    private const val INDEX = "index.json"
+
+    /** What the user changed about one imported file: its name, and which page of a PDF it shows. */
+    class ImportedFile(var name: String? = null, var page: Int = 0)
+
+    /** What a picked file turned into: the template it made, and the pages a PDF offered to choose from. */
+    class Imported(val file: File?, val entry: Entry?, val pages: List<Pair<Float, Float>>)
+
     @Volatile
     private var assets: android.content.res.AssetManager? = null
 
@@ -74,26 +83,29 @@ object TemplateLibrary {
 
     fun reload() {
         val found = ArrayList<Entry>()
+        val savedNames = readIndex()
         val am = assets
-        val names = if (am == null) emptyArray() else runCatching { am.list(ASSET_DIR) }.getOrNull() ?: emptyArray()
-        for (name in names.sorted()) {
+        val assetNames = if (am == null) emptyArray() else runCatching { am.list(ASSET_DIR) }.getOrNull() ?: emptyArray()
+        for (name in assetNames.sorted()) {
             if (!name.endsWith(EXT)) continue
             val file = runCatching { readTemplate(am!!, "$ASSET_DIR/$name") }.getOrNull() ?: continue
             found += Entry("x:$name", file.name, file.kind, "$ASSET_DIR/$name", null, false)
         }
         val importedDir = File(dir, "imported")
         importedDir.listFiles()?.sortedBy { it.name }?.forEach { f ->
-            if (!f.isFile || f.length() == 0L) return@forEach
+            if (!f.isFile || f.length() == 0L || f.name == INDEX) return@forEach
+            val saved = savedNames[f.name]
+            val shown = saved?.name?.takeIf { it.isNotBlank() } ?: TemplateMedia.prettyName(f)
             when {
                 f.name.endsWith(EXT) -> {
                     val t = runCatching { readFile(f) }.getOrNull() ?: return@forEach
-                    found += Entry("i:${f.name}", t.name, t.kind, null, f, true)
+                    found += Entry("i:${f.name}", saved?.name?.takeIf { it.isNotBlank() } ?: t.name, t.kind, null, f, true)
                 }
                 TemplateMedia.isImage(f.name) -> {
                     val size = TemplateMedia.imageSize(f) ?: return@forEach
                     found += Entry(
                         key = "i:${f.name}",
-                        name = TemplateMedia.prettyName(f),
+                        name = shown,
                         kind = "page",
                         asset = null,
                         file = f,
@@ -103,20 +115,21 @@ object TemplateLibrary {
                     )
                 }
                 TemplateMedia.isPdf(f.name) -> {
-                    val name = TemplateMedia.prettyName(f)
-                    TemplateMedia.readPageList(f).forEachIndexed { page, size ->
-                        found += Entry(
-                            key = "i:${f.name}#$page",
-                            name = if (page == 0) name else "$name · ${page + 1}",
-                            kind = "page",
-                            asset = null,
-                            file = f,
-                            imported = true,
-                            widthPt = size.first,
-                            heightPt = size.second,
-                            pdfPage = page
-                        )
-                    }
+                    // One PDF is one template: the page the user chose when he imported it.
+                    val sizes = TemplateMedia.readPageList(f)
+                    val page = (saved?.page ?: 0).coerceIn(0, (sizes.size - 1).coerceAtLeast(0))
+                    val size = sizes.getOrNull(page) ?: return@forEach
+                    found += Entry(
+                        key = "i:${f.name}#$page",
+                        name = shown,
+                        kind = "page",
+                        asset = null,
+                        file = f,
+                        imported = true,
+                        widthPt = size.first,
+                        heightPt = size.second,
+                        pdfPage = page
+                    )
                 }
                 else -> Unit
             }
@@ -203,7 +216,7 @@ object TemplateLibrary {
      * page shaped like the picture, and a PDF becomes one template page per page of the PDF. Anything
      * else is refused, and so is a file that does not read.
      */
-    fun import(context: Context, uri: Uri, name: String?): Entry? {
+    fun import(context: Context, uri: Uri, name: String?): Imported? {
         val base = dir ?: return null
         val target = File(base, "imported").apply { mkdirs() }
         val type = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
@@ -237,24 +250,57 @@ object TemplateLibrary {
             return null
         }
         templates.clear()
-        val added = if (asPdf) {
+        if (asPdf) {
             val pages = TemplateMedia.writePageList(out)
             if (pages.isNullOrEmpty()) {
                 out.delete()
                 return null
             }
             reload()
-            entry("i:${out.name}#0")
-        } else {
-            if (TemplateMedia.imageSize(out) == null) {
+            val first = entry("i:${out.name}#0")
+            if (first == null) {
                 out.delete()
                 return null
             }
-            reload()
-            entry("i:${out.name}")
+            return Imported(out, first, pages)
         }
-        if (added == null) out.delete()
-        return added
+        if (TemplateMedia.imageSize(out) == null) {
+            out.delete()
+            return null
+        }
+        reload()
+        val added = entry("i:${out.name}") ?: run {
+            out.delete()
+            null
+        }
+        return added?.let { Imported(out, it, emptyList()) }
+    }
+
+    /** Makes [page] of an imported PDF the page its template shows. */
+    fun choosePage(file: File, page: Int): Entry? {
+        val index = readIndex()
+        val saved = index.getOrPut(file.name) { ImportedFile() }
+        saved.page = page.coerceAtLeast(0)
+        writeIndex(index)
+        templates.clear()
+        reload()
+        return entries.firstOrNull { it.file?.name == file.name }
+    }
+
+    /** Gives an imported template the name the user typed. The file and the pages that use it stay as they are. */
+    fun rename(key: String, name: String): Entry? {
+        val e = entry(key) ?: return null
+        val file = e.file ?: return null
+        if (!e.imported) return null
+        val clean = name.trim().take(60)
+        if (clean.isEmpty()) return null
+        val index = readIndex()
+        val saved = index.getOrPut(file.name) { ImportedFile() }
+        saved.name = clean
+        writeIndex(index)
+        templates.clear()
+        reload()
+        return entries.firstOrNull { it.file?.name == file.name }
     }
 
     fun remove(key: String): Boolean {
@@ -263,6 +309,10 @@ object TemplateLibrary {
         val file = e.file
         val gone = runCatching { file?.delete() ?: false }.getOrDefault(false)
         if (file != null && TemplateMedia.isPdf(file.name)) runCatching { TemplateMedia.pageListFile(file).delete() }
+        if (file != null) {
+            val index = readIndex()
+            if (index.remove(file.name) != null) writeIndex(index)
+        }
         templates.keys.filter { it.startsWith("i:${file?.name ?: ""}") }.forEach { templates.remove(it) }
         pictures.remove(key)
         reload()
@@ -270,6 +320,25 @@ object TemplateLibrary {
     }
 
     // ---- reading ----
+
+    private fun indexFile(): File? = dir?.let { File(File(it, "imported"), INDEX) }
+
+    /** The names and chosen pages saved for the imported files. */
+    private fun readIndex(): MutableMap<String, ImportedFile> {
+        val file = indexFile() ?: return HashMap()
+        if (!file.isFile) return HashMap()
+        return try {
+            val type = object : com.google.gson.reflect.TypeToken<HashMap<String, ImportedFile>>() {}.type
+            com.google.gson.Gson().fromJson<HashMap<String, ImportedFile>>(file.readText(), type) ?: HashMap()
+        } catch (e: Exception) {
+            HashMap()
+        }
+    }
+
+    private fun writeIndex(index: Map<String, ImportedFile>) {
+        val file = indexFile() ?: return
+        runCatching { file.writeText(com.google.gson.Gson().toJson(index)) }
+    }
 
     /** A picture the template is made of: an imported picture, or a page of an imported PDF. */
     private fun pictureFor(key: String): TemplateMedia.Source? {

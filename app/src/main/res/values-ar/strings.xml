@@ -266,6 +266,13 @@
     <string name="template_settings_section">إعدادات القالب</string>
     <string name="template_import">استيراد صورة أو ملف PDF…</string>
     <string name="template_import_failed">لا يصلح هذا الملف قالبًا. اختر صورة أو ملف PDF.</string>
+    <string name="template_rename">إعادة تسمية</string>
+    <string name="template_delete">حذف</string>
+    <string name="template_rename_title">اسم القالب</string>
+    <string name="template_delete_title">تحذف هذا القالب؟</string>
+    <string name="template_delete_message">الصفحات التي أنشأتها به تحتفظ بمحتواها، لكن القالب نفسه يُحذف.</string>
+    <string name="template_page_title">أي صفحة؟</string>
+    <string name="template_page_message">اختر الصفحة التي تصبح قالبًا.</string>
     <string name="tpl_cornell">كورنيل</string>
     <string name="tpl_daily_planner">مخطط يومي</string>
     <string name="tpl_weekly_planner">مخطط أسبوعي</string>

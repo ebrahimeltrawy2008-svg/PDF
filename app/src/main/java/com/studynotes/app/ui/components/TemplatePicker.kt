@@ -1,10 +1,12 @@
 package com.studynotes.app.ui.components
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
@@ -67,7 +69,8 @@ fun TemplatePickerContent(
     onParamsChange: (Map<String, Double>) -> Unit,
     entriesVersion: Int,
     onImport: () -> Unit,
-    importFailed: Boolean = false
+    importFailed: Boolean = false,
+    onLongPress: (String) -> Unit = {}
 ) {
     Column {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -90,11 +93,11 @@ fun TemplatePickerContent(
         SectionLabel(R.string.study_pages_section)
         val templates = remember(entriesVersion) { TemplateLibrary.entries() }
         val pages = StudyPageTemplates.PAGES + templates.filter { !isCoverEntry(it.key) }.map { it.key }
-        CardRows(pages, landscape, paper, selected, onSelect, params)
+        CardRows(pages, landscape, paper, selected, onSelect, params, onLongPress)
         Spacer(Modifier.height(12.dp))
         SectionLabel(R.string.study_covers_section)
         val covers = StudyPageTemplates.COVERS + templates.filter { isCoverEntry(it.key) }.map { it.key }
-        CardRows(covers, landscape, paper, selected, onSelect, params)
+        CardRows(covers, landscape, paper, selected, onSelect, params, onLongPress)
         val chosen = selected?.let { key -> TemplateLibrary.template(key) }
         if (chosen != null && chosen.params.isNotEmpty()) {
             Spacer(Modifier.height(14.dp))
@@ -122,7 +125,8 @@ private fun CardRows(
     paper: String,
     selected: String?,
     onSelect: (String) -> Unit,
-    params: Map<String, Double>
+    params: Map<String, Double>,
+    onLongPress: (String) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (row in keys.chunked(4)) {
@@ -135,6 +139,7 @@ private fun CardRows(
                         params = if (selected == key) params else emptyMap(),
                         selected = selected == key,
                         onSelect = onSelect,
+                        onLongPress = { onLongPress(key) },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -257,6 +262,7 @@ private fun SectionLabel(label: Int) {
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TemplateCard(
     key: String,
@@ -265,6 +271,7 @@ private fun TemplateCard(
     params: Map<String, Double>,
     selected: Boolean,
     onSelect: (String) -> Unit,
+    onLongPress: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val preview = remember(key, landscape, paper, params) { templatePreview(key, landscape, paper, params) }
@@ -272,7 +279,7 @@ private fun TemplateCard(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .clickable { onSelect(key) }
+            .combinedClickable(onClick = { onSelect(key) }, onLongClick = onLongPress)
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -386,6 +393,10 @@ fun StudyPageDialog(
     var params by remember { mutableStateOf<Map<String, Double>>(emptyMap()) }
     var version by remember { mutableStateOf(0) }
     var importFailed by remember { mutableStateOf(false) }
+    var actionsFor by remember { mutableStateOf<String?>(null) }
+    var renaming by remember { mutableStateOf<String?>(null) }
+    var deleting by remember { mutableStateOf<String?>(null) }
+    var choosingPage by remember { mutableStateOf<TemplateLibrary.Imported?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -393,14 +404,21 @@ fun StudyPageDialog(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val entry = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val imported = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 com.studynotes.app.pdf.template.TemplateLibrary.import(context, uri, null)
             }
-            importFailed = entry == null
-            if (entry != null) {
-                version++
-                selected = entry.key
-                params = emptyMap()
+            importFailed = imported == null
+            if (imported != null) {
+                // A PDF of several pages asks which page becomes the template; one page goes straight in.
+                if (imported.pages.size > 1) {
+                    choosingPage = imported
+                } else {
+                    version++
+                    imported.entry?.let {
+                        selected = it.key
+                        params = emptyMap()
+                    }
+                }
             }
         }
     }
@@ -423,7 +441,11 @@ fun StudyPageDialog(
                     onParamsChange = { params = it },
                     entriesVersion = version,
                     onImport = { picker.launch(TEMPLATE_IMPORT_TYPES) },
-                    importFailed = importFailed
+                    importFailed = importFailed,
+                    onLongPress = { key ->
+                        // Only what he added himself can be renamed or deleted.
+                        if (TemplateLibrary.entry(key)?.imported == true) actionsFor = key
+                    }
                 )
             }
         },
@@ -437,4 +459,64 @@ fun StudyPageDialog(
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
         }
     )
+
+    val actionKey = actionsFor
+    val actionEntry = actionKey?.let { TemplateLibrary.entry(it) }
+    if (actionKey != null && actionEntry != null) {
+        TemplateActionsDialog(
+            entry = actionEntry,
+            onRename = { actionsFor = null; renaming = actionKey },
+            onDelete = { actionsFor = null; deleting = actionKey },
+            onDismiss = { actionsFor = null }
+        )
+    }
+
+    val renameKey = renaming
+    val renameEntry = renameKey?.let { TemplateLibrary.entry(it) }
+    if (renameKey != null && renameEntry != null) {
+        TemplateRenameDialog(
+            current = renameEntry.name,
+            onRename = { name ->
+                TemplateLibrary.rename(renameKey, name)
+                renaming = null
+                version++
+            },
+            onDismiss = { renaming = null }
+        )
+    }
+
+    val deleteKey = deleting
+    val deleteEntry = deleteKey?.let { TemplateLibrary.entry(it) }
+    if (deleteKey != null && deleteEntry != null) {
+        TemplateDeleteDialog(
+            entry = deleteEntry,
+            onDelete = {
+                TemplateLibrary.remove(deleteKey)
+                if (selected == deleteKey) selected = null
+                deleting = null
+                version++
+            },
+            onDismiss = { deleting = null }
+        )
+    }
+
+    val chooser = choosingPage
+    if (chooser != null && chooser.file != null) {
+        TemplatePagePickerDialog(
+            file = chooser.file,
+            pages = chooser.pages,
+            onPick = { page ->
+                choosingPage = null
+                val chosen = TemplateLibrary.choosePage(chooser.file, page)
+                if (chosen == null) {
+                    importFailed = true
+                } else {
+                    version++
+                    selected = chosen.key
+                    params = emptyMap()
+                }
+            },
+            onDismiss = { choosingPage = null }
+        )
+    }
 }

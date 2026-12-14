@@ -262,6 +262,13 @@
     <string name="template_settings_section">Template settings</string>
     <string name="template_import">Import a picture or a PDF…</string>
     <string name="template_import_failed">That file can\'t be used as a template. Pick a picture or a PDF.</string>
+    <string name="template_rename">Rename</string>
+    <string name="template_delete">Delete</string>
+    <string name="template_rename_title">Template name</string>
+    <string name="template_delete_title">Delete this template?</string>
+    <string name="template_delete_message">Pages you already made with it keep their content, but the template itself is removed.</string>
+    <string name="template_page_title">Which page?</string>
+    <string name="template_page_message">Pick the page that becomes the template.</string>
     <string name="tpl_cornell">Cornell notes</string>
     <string name="tpl_daily_planner">Daily planner</string>
     <string name="tpl_weekly_planner">Weekly planner</string>

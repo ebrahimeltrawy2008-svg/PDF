@@ -5,6 +5,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -90,6 +91,10 @@ fun NewNoteDialog(
     var customizing by rememberSaveable { mutableStateOf(false) }
     var importFailed by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
+    var actionsFor by remember { mutableStateOf<String?>(null) }
+    var renaming by remember { mutableStateOf<String?>(null) }
+    var deleting by remember { mutableStateOf<String?>(null) }
+    var choosingPage by remember { mutableStateOf<TemplateLibrary.Imported?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val (widthPt, heightPt) = size.dimensions(landscape)
@@ -114,9 +119,12 @@ fun NewNoteDialog(
         if (uri != null) scope.launch {
             importing = true
             try {
-                val entry = withContext(Dispatchers.IO) { TemplateLibrary.import(context, uri, null) }
-                if (entry == null) importFailed = true
-                else {
+                val imported = withContext(Dispatchers.IO) { TemplateLibrary.import(context, uri, null) }
+                if (imported == null) importFailed = true
+                else if (imported.pages.size > 1) {
+                    // A PDF of several pages asks which page becomes the template.
+                    choosingPage = imported
+                } else imported.entry?.let { entry ->
                     version++
                     filter = NoteTemplateFilter.All
                     showCovers = entry.kind == "cover"
@@ -227,8 +235,10 @@ fun NewNoteDialog(
                     }
                     items(keys, key = { it }) { key ->
                         val own = remember(key) { TemplateLibrary.ownSize(key) }
+                        val imported = remember(key, version) { TemplateLibrary.entry(key)?.imported == true }
                         NoteTile(key, templateLabel(key), if (showCovers) key == cover else key == page,
                             own?.first ?: widthPt, own?.second ?: heightPt, if (showCovers) PagePaper.WHITE else paper, Modifier.fillMaxWidth(),
+                            onLongClick = if (imported) ({ actionsFor = key }) else null,
                             onClick = {
                                 focus.clearFocus()
                                 if (showCovers) cover = key else if (page != key) { page = key; params = hashMapOf() }
@@ -249,6 +259,62 @@ fun NewNoteDialog(
             onDismissRequest = { importFailed = false }, text = { Text(stringResource(R.string.note_import_failed)) },
             confirmButton = { TextButton(onClick = { importFailed = false }) { Text(stringResource(R.string.done)) } }
         )
+
+        val actionKey = actionsFor
+        val actionEntry = actionKey?.let { TemplateLibrary.entry(it) }
+        if (actionKey != null && actionEntry != null) {
+            TemplateActionsDialog(
+                entry = actionEntry,
+                onRename = { actionsFor = null; renaming = actionKey },
+                onDelete = { actionsFor = null; deleting = actionKey },
+                onDismiss = { actionsFor = null }
+            )
+        }
+        val renameKey = renaming
+        val renameEntry = renameKey?.let { TemplateLibrary.entry(it) }
+        if (renameKey != null && renameEntry != null) {
+            TemplateRenameDialog(
+                current = renameEntry.name,
+                onRename = { name -> TemplateLibrary.rename(renameKey, name); renaming = null; version++ },
+                onDismiss = { renaming = null }
+            )
+        }
+        val deleteKey = deleting
+        val deleteEntry = deleteKey?.let { TemplateLibrary.entry(it) }
+        if (deleteKey != null && deleteEntry != null) {
+            TemplateDeleteDialog(
+                entry = deleteEntry,
+                onDelete = {
+                    TemplateLibrary.remove(deleteKey)
+                    if (cover == deleteKey) cover = null
+                    if (page == deleteKey) page = StudyPageTemplates.RULED
+                    deleting = null
+                    version++
+                },
+                onDismiss = { deleting = null }
+            )
+        }
+        val chooser = choosingPage
+        if (chooser != null && chooser.file != null) {
+            TemplatePagePickerDialog(
+                file = chooser.file,
+                pages = chooser.pages,
+                onPick = { chosenPage ->
+                    choosingPage = null
+                    val chosen = TemplateLibrary.choosePage(chooser.file, chosenPage)
+                    if (chosen == null) {
+                        importFailed = true
+                    } else {
+                        version++
+                        filter = NoteTemplateFilter.All
+                        showCovers = false
+                        page = chosen.key
+                        params = hashMapOf()
+                    }
+                },
+                onDismiss = { choosingPage = null }
+            )
+        }
     }
 }
 
@@ -289,11 +355,12 @@ private fun <T> NoteMenu(label: String, options: List<T>, optionLabel: @Composab
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun NoteTile(
     key: String?, label: String, selected: Boolean, widthPt: Float, heightPt: Float,
     paper: String, modifier: Modifier, params: Map<String, Double> = emptyMap(), stack: Boolean = false,
-    longSidePx: Int = 180, onClick: () -> Unit
+    longSidePx: Int = 180, onLongClick: (() -> Unit)? = null, onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(5.dp)
     val primary = MaterialTheme.colorScheme.primary
@@ -302,7 +369,12 @@ private fun NoteTile(
     val bitmap = remember(key, widthPt, heightPt, paper, params, longSidePx) {
         key?.let { renderTemplatePreview(it, widthPt, heightPt, paper, params, longSidePx).asImageBitmap() }
     }
-    Column(modifier.clip(shape).selectable(selected, onClick = onClick).padding(2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    val tap = if (onLongClick != null) {
+        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    } else {
+        Modifier.selectable(selected, role = Role.RadioButton, onClick = onClick)
+    }
+    Column(modifier.clip(shape).then(tap).padding(2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth().aspectRatio(widthPt / heightPt), contentAlignment = Alignment.Center) {
             if (stack) Box(Modifier.matchParentSize().padding(start = 5.dp, top = 5.dp).border(1.dp, neutral, shape))
             Box(Modifier.matchParentSize().padding(end = if (stack) 5.dp else 0.dp, bottom = if (stack) 5.dp else 0.dp)

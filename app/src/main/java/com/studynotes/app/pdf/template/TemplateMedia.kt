@@ -8,6 +8,8 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.max
 import kotlin.math.min
@@ -117,8 +119,7 @@ object TemplateMedia {
         }
     }
 
-    /** Draws [source] on a page [widthPx] by [heightPx], keeping its shape and centring it on the page. */
-    fun draw(canvas: Canvas, source: Source, widthPx: Float, heightPx: Float) {
+    /** Draws [source] on a page [widthPx] by [heightPx], keeping its shape and centring it on the page. */    fun draw(canvas: Canvas, source: Source, widthPx: Float, heightPx: Float) {
         if (widthPx < 2f || heightPx < 2f) return
         val target = widthPx.roundToInt().coerceAtLeast(1)
         val key = source.file.absolutePath + "#" + source.page + "@" + target
@@ -132,6 +133,11 @@ object TemplateMedia {
             val top = (heightPx - drawnHeight) / 2f
             canvas.drawBitmap(bitmap, null, RectF(left, top, left + drawnWidth, top + drawnHeight), paint)
         }
+    }
+
+    /** One page of a PDF rendered small, for the chooser that asks which page becomes the template. */
+    suspend fun pdfPage(file: File, page: Int, widthPx: Int): Bitmap? = withContext(Dispatchers.IO) {
+        renderPdfPage(file, page, widthPx)
     }
 
     private fun keep(key: String, bitmap: Bitmap) {
