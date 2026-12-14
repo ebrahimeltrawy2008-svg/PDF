@@ -4,6 +4,8 @@
     <string name="home_title">My Library</string>
     <string name="search_hint">Search folders and PDFs</string>
     <string name="clear_search">Clear search</string>
+    <string name="create_actions">Create something new</string>
+    <string name="create_actions_close">Close</string>
     <string name="import_pdf">Import PDF</string>
     <string name="importing">Importing…</string>
     <string name="new_folder">New folder</string>

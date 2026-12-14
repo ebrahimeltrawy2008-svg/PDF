@@ -4,6 +4,8 @@
     <string name="home_title">مكتبتي</string>
     <string name="search_hint">ابحث في المجلدات وملفات PDF</string>
     <string name="clear_search">مسح البحث</string>
+    <string name="create_actions">إنشاء جديد</string>
+    <string name="create_actions_close">إغلاق</string>
     <string name="import_pdf">استيراد PDF</string>
     <string name="importing">جارٍ الاستيراد…</string>
     <string name="new_folder">مجلد جديد</string>

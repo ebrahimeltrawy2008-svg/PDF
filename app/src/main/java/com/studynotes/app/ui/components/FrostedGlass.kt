@@ -49,11 +49,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.studynotes.app.ui.theme.LocalGlassColors
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-/** How strongly what is behind the panel is blurred. */
-private val BLUR = 30.dp
+/** How strongly what is behind the panel is blurred, per theme: the dark glass is denser, so it
+ *  can take a wider blur without turning to mud. */
+private val BLUR_LIGHT = 30.dp
+private val BLUR_DARK = 40.dp
 
 /** The chat-bubble tail's reach and how tall it is where it meets the panel. */
 private val TAIL_WIDTH = 12.dp
@@ -101,9 +104,11 @@ fun FrostedPanel(
     val tailPadLeft = if (tail?.side == TailSide.Left) TAIL_WIDTH else 0.dp
     val tailPadRight = if (tail?.side == TailSide.Right) TAIL_WIDTH else 0.dp
     val tailPadBottom = if (tail?.side == TailSide.Bottom) TAIL_HEIGHT else 0.dp
-    val tint = if (dark) Color(0x701A1820) else Color(0x7AFFFFFF)
+    // Dark mode wears the same glass as the toolbars: mostly opaque, so the page behind the panel
+    // stops competing with the controls in front of it. The light glass is left exactly as it was.
+    val tint = if (dark) LocalGlassColors.current.container else Color(0x7AFFFFFF)
     val rim = if (dark) Color(0x3DFFFFFF) else Color(0x66FFFFFF)
-    val blurPx = with(LocalDensity.current) { BLUR.toPx() }
+    val blurPx = with(LocalDensity.current) { (if (dark) BLUR_DARK else BLUR_LIGHT).toPx() }
     val hostView = LocalView.current
     // A glass panel usually lives in its own popup window, so the picture of the screen has to be
     // placed relative to THIS window: where the panel sits inside it, plus where the window sits on

@@ -85,7 +85,9 @@ fun FolderEditDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    // Centred, so a short last row sits in the middle of the window instead of
+                    // hugging one edge and reading as a gap on the other side.
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     FolderPalette.forEachIndexed { index, swatch ->

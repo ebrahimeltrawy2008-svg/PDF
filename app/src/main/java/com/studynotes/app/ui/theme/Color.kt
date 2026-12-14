@@ -84,17 +84,27 @@ val FolderPink = Color(0xFFF06292)
 val FolderBrown = Color(0xFFA1887F)
 val FolderGrey = Color(0xFF90A4AE)
 
-// Red to violet, with the shades of each hue running light, normal, dark, and the neutrals last.
+// One sweep round the wheel, each family light to dark: greens, teals, blues, violets, pinks,
+// reds, oranges and yellows, with the brown, grey and plum neutrals closing the last row. Read
+// right to left in Arabic the colours then travel from green to yellow without jumping back and
+// forth, and the shades of one family sit next to each other.
 val FolderPalette: List<Color> = listOf(
-    FolderRed, Color(0xFFD84343),
-    FolderOrange, Color(0xFFE87528),
-    FolderYellow, Color(0xFFBE8E20),
-    FolderGreen, Color(0xFF98BF43), Color(0xFF337D52),
+    // greens
+    Color(0xFF98BF43), FolderGreen, Color(0xFF337D52),
+    // teals
     Color(0xFF67CCAE), FolderTeal, Color(0xFF12868D),
-    FolderBlue, Color(0xFF2D70C4), Color(0xFF3E4EAC),
-    Color(0xFF9164DB), FolderPurple,
+    // blues
+    FolderBlue, Color(0xFF2D70C4),
+    // indigo and violets
+    Color(0xFF3E4EAC), Color(0xFF9164DB), FolderPurple,
+    // pinks
     FolderPink, Color(0xFFCC769D), Color(0xFFAD416D),
-    Color(0xFFD3A173), FolderBrown, FolderGrey, Color(0xFF524156)
+    // reds
+    FolderRed, Color(0xFFD84343),
+    // oranges and yellows
+    FolderOrange, Color(0xFFE87528), Color(0xFFD3A173), FolderYellow, Color(0xFFBE8E20),
+    // neutrals
+    FolderBrown, FolderGrey, Color(0xFF524156)
 )
 
 // Pen / ink swatches

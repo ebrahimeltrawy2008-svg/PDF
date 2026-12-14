@@ -4,6 +4,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +37,7 @@ import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.Delete
@@ -55,7 +60,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -125,6 +130,8 @@ fun HomeScreen(
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
     val gridState = rememberLazyGridState()
     var dialog by remember { mutableStateOf<HomeDialog>(HomeDialog.None) }
+    // The three create actions live behind one round button, so the corner holds one control.
+    var actionsOpen by remember { mutableStateOf(false) }
     val selection = remember { LibrarySelection() }
 
     val importLauncher = rememberLauncherForActivityResult(
@@ -211,27 +218,50 @@ fun HomeScreen(
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                SmallFloatingActionButton(
-                    onClick = { dialog = HomeDialog.NewNote },
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                AnimatedVisibility(
+                    visible = actionsOpen,
+                    enter = fadeIn() + expandVertically(expandFrom = Alignment.Bottom),
+                    exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom)
                 ) {
-                    Icon(Icons.Rounded.NoteAdd, contentDescription = stringResource(R.string.new_note_title))
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CreateAction(
+                            label = stringResource(R.string.new_note_title),
+                            icon = Icons.Rounded.NoteAdd
+                        ) {
+                            actionsOpen = false
+                            dialog = HomeDialog.NewNote
+                        }
+                        CreateAction(
+                            label = stringResource(R.string.new_folder),
+                            icon = Icons.Rounded.CreateNewFolder
+                        ) {
+                            actionsOpen = false
+                            dialog = HomeDialog.CreateFolder
+                        }
+                        CreateAction(
+                            label = stringResource(R.string.import_pdf),
+                            icon = Icons.Rounded.UploadFile
+                        ) {
+                            actionsOpen = false
+                            importLauncher.launch(arrayOf("application/pdf"))
+                        }
+                    }
                 }
-                SmallFloatingActionButton(
-                    onClick = { dialog = HomeDialog.CreateFolder },
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                ) {
-                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = stringResource(R.string.new_folder))
-                }
-                ExtendedFloatingActionButton(
-                    onClick = { importLauncher.launch(arrayOf("application/pdf")) },
-                    icon = { Icon(Icons.Rounded.UploadFile, contentDescription = null) },
-                    text = { Text(stringResource(R.string.import_pdf)) },
+                FloatingActionButton(
+                    onClick = { actionsOpen = !actionsOpen },
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                )
+                ) {
+                    Icon(
+                        imageVector = if (actionsOpen) Icons.Rounded.Close else Icons.Rounded.Add,
+                        contentDescription = stringResource(
+                            if (actionsOpen) R.string.create_actions_close else R.string.create_actions
+                        )
+                    )
+                }
             }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
@@ -600,6 +630,22 @@ private fun ThemeMenu(current: ThemeMode, onSelect: (ThemeMode) -> Unit) {
             }
         }
     }
+}
+
+/** One of the create actions behind the round button: the same pill, icon and text for all three. */
+@Composable
+private fun CreateAction(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit
+) {
+    ExtendedFloatingActionButton(
+        onClick = onClick,
+        icon = { Icon(icon, contentDescription = null) },
+        text = { Text(label) },
+        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+    )
 }
 
 @Composable
