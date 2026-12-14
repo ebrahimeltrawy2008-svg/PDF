@@ -204,6 +204,7 @@
     <string name="page_menu_copy">Copy page</string>
     <string name="page_menu_paste">Paste page</string>
     <string name="page_menu_add_pdf">Add PDF</string>
+    <string name="page_menu_add_image">Add image</string>
     <string name="page_menu_add_study">Add study page</string>
     <string name="insert_position_message">This is the first page. Where should it go?</string>
     <string name="insert_before">Before the first page</string>
@@ -222,6 +223,9 @@
     <string name="pages_pasted">Copied pages added</string>
     <string name="pages_inserted_pdf">PDF added after the chosen page</string>
     <string name="pages_inserted_study">Study page added</string>
+    <string name="pages_inserted_image">Picture added as a page</string>
+    <string name="image_page_title">Picture page</string>
+    <string name="image_page_orientation">Which way round should the page be?</string>
     <string name="pages_restored">Undone</string>
     <string name="page_op_failed">Couldn\'t do that</string>
     <string name="page_insert_failed">Couldn\'t add this file</string>
@@ -249,11 +253,6 @@
     <string name="study_page_cornell">Cornell</string>
     <string name="study_page_twocol">Two columns</string>
     <string name="study_page_checklist">Checklist</string>
-    <string name="study_cover_band">Banded cover</string>
-    <string name="study_cover_frame">Framed cover</string>
-    <string name="study_cover_arc">Arc cover</string>
-    <string name="study_cover_stripes">Striped cover</string>
-    <string name="study_cover_dots">Dotted cover</string>
     <string name="study_pages_section">Pages</string>
     <string name="study_background_section">Background</string>
     <string name="paper_white">White</string>
@@ -261,7 +260,8 @@
     <string name="paper_black">Black</string>
     <string name="study_page_add">Add</string>
     <string name="template_settings_section">Template settings</string>
-    <string name="template_import">Import a template…</string>
+    <string name="template_import">Import a picture or a PDF…</string>
+    <string name="template_import_failed">That file can\'t be used as a template. Pick a picture or a PDF.</string>
     <string name="tpl_cornell">Cornell notes</string>
     <string name="tpl_daily_planner">Daily planner</string>
     <string name="tpl_weekly_planner">Weekly planner</string>

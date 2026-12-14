@@ -66,7 +66,8 @@ fun TemplatePickerContent(
     params: Map<String, Double>,
     onParamsChange: (Map<String, Double>) -> Unit,
     entriesVersion: Int,
-    onImport: () -> Unit
+    onImport: () -> Unit,
+    importFailed: Boolean = false
 ) {
     Column {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -102,6 +103,13 @@ fun TemplatePickerContent(
         }
         Spacer(Modifier.height(10.dp))
         TextButton(onClick = onImport) { Text(stringResource(R.string.template_import)) }
+        if (importFailed) {
+            Text(
+                text = stringResource(R.string.template_import_failed),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
     }
 }
 
@@ -260,6 +268,7 @@ private fun TemplateCard(
     modifier: Modifier = Modifier
 ) {
     val preview = remember(key, landscape, paper, params) { templatePreview(key, landscape, paper, params) }
+    val aspect = TemplateLibrary.ownAspect(key) ?: if (landscape) 842f / 595f else 595f / 842f
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
@@ -273,7 +282,7 @@ private fun TemplateCard(
             contentScale = ContentScale.Fit,
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(if (landscape) 842f / 595f else 595f / 842f)
+                .aspectRatio(aspect)
                 .clip(RoundedCornerShape(6.dp))
                 .border(
                     width = if (selected) 2.dp else 1.dp,
@@ -321,11 +330,6 @@ fun styleLabel(style: String): Int = when (style) {
     StudyPageTemplates.CORNELL -> R.string.study_page_cornell
     StudyPageTemplates.TWO_COL -> R.string.study_page_twocol
     StudyPageTemplates.CHECKLIST -> R.string.study_page_checklist
-    StudyPageTemplates.COVER_BAND -> R.string.study_cover_band
-    StudyPageTemplates.COVER_FRAME -> R.string.study_cover_frame
-    StudyPageTemplates.COVER_ARC -> R.string.study_cover_arc
-    StudyPageTemplates.COVER_STRIPES -> R.string.study_cover_stripes
-    StudyPageTemplates.COVER_DOTS -> R.string.study_cover_dots
     else -> R.string.study_page_blank
 }
 
@@ -338,18 +342,14 @@ private fun legacyStyleName(key: String): String = when (key) {
     StudyPageTemplates.TWO_COL -> "عمودان"
     StudyPageTemplates.CHECKLIST -> "قائمة مهام"
     StudyPageTemplates.BLANK -> "فارغة"
-    StudyPageTemplates.COVER_BAND -> "غلاف بشريط"
-    StudyPageTemplates.COVER_FRAME -> "غلاف بإطار"
-    StudyPageTemplates.COVER_ARC -> "غلاف بقوس"
-    StudyPageTemplates.COVER_STRIPES -> "غلاف بخطوط"
-    StudyPageTemplates.COVER_DOTS -> "غلاف منقّط"
     else -> key
 }
 
 /** Draws one option with the real page drawing code, so the preview cannot drift from the page. */
 private fun templatePreview(key: String, landscape: Boolean, paper: String, params: Map<String, Double>): Bitmap {
-    val widthPt = if (landscape) 842f else 595f
-    val heightPt = if (landscape) 595f else 842f
+    val own = TemplateLibrary.ownSize(key)
+    val widthPt = own?.first ?: if (landscape) 842f else 595f
+    val heightPt = own?.second ?: if (landscape) 595f else 842f
     return renderTemplatePreview(key, widthPt, heightPt, paper, params)
 }
 
@@ -370,6 +370,9 @@ internal fun renderTemplatePreview(
     return bitmap
 }
 
+/** The files a template is imported from: a picture, or a PDF. Nothing else is a template. */
+val TEMPLATE_IMPORT_TYPES = arrayOf("image/png", "image/jpeg", "image/webp", "application/pdf")
+
 /** Asks which page to add: one of the shapes or a cover, its background, and its own settings. */
 @Composable
 fun StudyPageDialog(
@@ -382,6 +385,7 @@ fun StudyPageDialog(
     var selected by remember { mutableStateOf<String?>(null) }
     var params by remember { mutableStateOf<Map<String, Double>>(emptyMap()) }
     var version by remember { mutableStateOf(0) }
+    var importFailed by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -392,6 +396,7 @@ fun StudyPageDialog(
             val entry = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 com.studynotes.app.pdf.template.TemplateLibrary.import(context, uri, null)
             }
+            importFailed = entry == null
             if (entry != null) {
                 version++
                 selected = entry.key
@@ -417,7 +422,8 @@ fun StudyPageDialog(
                     params = params,
                     onParamsChange = { params = it },
                     entriesVersion = version,
-                    onImport = { picker.launch(arrayOf("*/*")) }
+                    onImport = { picker.launch(TEMPLATE_IMPORT_TYPES) },
+                    importFailed = importFailed
                 )
             }
         },

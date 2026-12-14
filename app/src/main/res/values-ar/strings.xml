@@ -208,6 +208,7 @@
     <string name="page_menu_copy">نسخ الصفحة</string>
     <string name="page_menu_paste">لصق الصفحة</string>
     <string name="page_menu_add_pdf">إضافة PDF</string>
+    <string name="page_menu_add_image">إضافة صورة</string>
     <string name="page_menu_add_study">إضافة صفحة مذاكرة</string>
     <string name="insert_position_message">هذه أول صفحة. أين تريد أن تُضاف؟</string>
     <string name="insert_before">قبل الصفحة الأولى</string>
@@ -226,6 +227,9 @@
     <string name="pages_pasted">أُضيفت الصفحات المنسوخة</string>
     <string name="pages_inserted_pdf">أُضيف ملف PDF بعد الصفحة المختارة</string>
     <string name="pages_inserted_study">أُضيفت صفحة مذاكرة</string>
+    <string name="pages_inserted_image">أُضيفت الصورة كصفحة</string>
+    <string name="image_page_title">صفحة صورة</string>
+    <string name="image_page_orientation">كيف تكون الصفحة، طولية أم بالعرض؟</string>
     <string name="pages_restored">تم التراجع</string>
     <string name="page_op_failed">تعذّر تنفيذ العملية</string>
     <string name="page_insert_failed">تعذّرت إضافة هذا الملف</string>
@@ -253,11 +257,6 @@
     <string name="study_page_cornell">كورنيل</string>
     <string name="study_page_twocol">عمودان</string>
     <string name="study_page_checklist">قائمة مهام</string>
-    <string name="study_cover_band">غلاف بشريط</string>
-    <string name="study_cover_frame">غلاف بإطار</string>
-    <string name="study_cover_arc">غلاف بقوس</string>
-    <string name="study_cover_stripes">غلاف بخطوط</string>
-    <string name="study_cover_dots">غلاف منقّط</string>
     <string name="study_pages_section">الصفحات</string>
     <string name="study_background_section">الخلفية</string>
     <string name="paper_white">أبيض</string>
@@ -265,7 +264,8 @@
     <string name="paper_black">أسود</string>
     <string name="study_page_add">إضافة</string>
     <string name="template_settings_section">إعدادات القالب</string>
-    <string name="template_import">استيراد قالب…</string>
+    <string name="template_import">استيراد صورة أو ملف PDF…</string>
+    <string name="template_import_failed">لا يصلح هذا الملف قالبًا. اختر صورة أو ملف PDF.</string>
     <string name="tpl_cornell">كورنيل</string>
     <string name="tpl_daily_planner">مخطط يومي</string>
     <string name="tpl_weekly_planner">مخطط أسبوعي</string>

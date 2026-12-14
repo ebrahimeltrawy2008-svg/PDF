@@ -138,7 +138,10 @@ import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-private enum class InsertKind { PASTE, PDF, STUDY }
+private enum class InsertKind { PASTE, PDF, STUDY, IMAGE }
+
+/** The picture formats a page can be made of. */
+private val IMAGE_PAGE_TYPES = arrayOf("image/png", "image/jpeg", "image/webp")
 
 private data class TextEditorState(
     val page: Int,
@@ -208,6 +211,8 @@ fun PdfViewerScreen(
     }
     var pendingPdfAt by remember { mutableIntStateOf(1) }
     var pendingStudyAt by remember { mutableIntStateOf(1) }
+    var pendingImageAt by remember { mutableIntStateOf(1) }
+    var pendingImageUri by remember { mutableStateOf<Uri?>(null) }
     var showStudyPages by remember { mutableStateOf(false) }
     val closePages: () -> Unit = {
         showPages = false
@@ -498,6 +503,36 @@ fun PdfViewerScreen(
         }
     }
 
+    // A picture becomes a page of its own: picked first, then asked which way round the page is.
+    val pageImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) pendingImageUri = uri
+    }
+    val insertImagePage: (Uri, Boolean) -> Unit = { uri, landscape ->
+        val at = pendingImageAt
+        scope.launch {
+            val imported = ImageStore.import(context, uri)
+            if (imported == null) {
+                snackbarHostState.showSnackbar(context.getString(R.string.image_import_failed))
+            } else {
+                // The new page is the shape of the page it goes next to, the way a study page is, so a
+                // picture page sits in the document instead of towering over it.
+                val anchorSize = source?.pageSize(at.coerceIn(0, (appliedPageCount - 1).coerceAtLeast(0)))
+                val longSide = anchorSize?.let { maxOf(it.width, it.height) } ?: 842f
+                val shortSide = anchorSize?.let { minOf(it.width, it.height) } ?: 595f
+                val widthPt = if (landscape) longSide else shortSide
+                val heightPt = if (landscape) shortSide else longSide
+                val key = com.studynotes.app.pdf.template.TemplateMedia.pageImageKey(imported.path)
+                val done = viewModel.insertStudyPageAt(
+                    at, key, widthPt, heightPt, null, null, source, docView?.baseRenderWidth ?: 0
+                )
+                if (done) selectedPages = emptySet()
+                snackbarHostState.showSnackbar(
+                    context.getString(if (done) R.string.pages_inserted_image else R.string.page_op_failed)
+                )
+            }
+        }
+    }
+
     val runPasteAt: (Int) -> Unit = { at ->
         scope.launch {
             val done = viewModel.pasteAt(at)
@@ -546,6 +581,10 @@ fun PdfViewerScreen(
                 InsertKind.STUDY -> {
                     pendingStudyAt = page + 1
                     showStudyPages = true
+                }
+                InsertKind.IMAGE -> {
+                    pendingImageAt = page + 1
+                    pageImagePicker.launch(IMAGE_PAGE_TYPES)
                 }
             }
         }
@@ -1220,6 +1259,7 @@ fun PdfViewerScreen(
                     onPasteAfter = { page -> startInsert(InsertKind.PASTE, page) },
                     onInsertPdfAfter = { page -> startInsert(InsertKind.PDF, page) },
                     onInsertStudyPageAfter = { page -> startInsert(InsertKind.STUDY, page) },
+                    onInsertImageAfter = { page -> startInsert(InsertKind.IMAGE, page) },
                     modifier = Modifier
                         .statusBarsPadding()
                         .navigationBarsPadding()
@@ -1333,8 +1373,12 @@ fun PdfViewerScreen(
                 val shortSide = anchorSize?.let { minOf(it.width, it.height) } ?: 595f
                 val widthPt = if (landscape) longSide else shortSide
                 val heightPt = if (landscape) shortSide else longSide
+                // A template made from a picture or a PDF page is as big as its own page, not as the picker's.
+                val own = com.studynotes.app.pdf.template.TemplateLibrary.ownSize(style)
+                val pageWidthPt = own?.first ?: widthPt
+                val pageHeightPt = own?.second ?: heightPt
                 scope.launch {
-                    val done = viewModel.insertStudyPageAt(at, style, widthPt, heightPt, paper, params, source, docView?.baseRenderWidth ?: 0)
+                    val done = viewModel.insertStudyPageAt(at, style, pageWidthPt, pageHeightPt, paper, params, source, docView?.baseRenderWidth ?: 0)
                     if (done) selectedPages = emptySet()
                     snackbarHostState.showSnackbar(
                         context.getString(if (done) R.string.pages_inserted_study else R.string.page_op_failed)
@@ -1378,6 +1422,7 @@ fun PdfViewerScreen(
                 InsertKind.PASTE -> R.string.page_menu_paste
                 InsertKind.PDF -> R.string.page_menu_add_pdf
                 InsertKind.STUDY -> R.string.page_menu_add_study
+                InsertKind.IMAGE -> R.string.page_menu_add_image
             },
             onDismiss = { askInsert = null },
             onPick = { before ->
@@ -1393,7 +1438,22 @@ fun PdfViewerScreen(
                         pendingStudyAt = at
                         showStudyPages = true
                     }
+                    InsertKind.IMAGE -> {
+                        pendingImageAt = at
+                        pageImagePicker.launch(IMAGE_PAGE_TYPES)
+                    }
                 }
+            }
+        )
+    }
+
+    val imagePageUri = pendingImageUri
+    if (imagePageUri != null) {
+        ImagePageOrientationDialog(
+            onDismiss = { pendingImageUri = null },
+            onPick = { landscape ->
+                pendingImageUri = null
+                insertImagePage(imagePageUri, landscape)
             }
         )
     }

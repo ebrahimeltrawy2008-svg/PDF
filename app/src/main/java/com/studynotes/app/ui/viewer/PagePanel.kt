@@ -247,6 +247,7 @@ fun PagePanel(
     onPasteAfter: (Int) -> Unit,
     onInsertPdfAfter: (Int) -> Unit,
     onInsertStudyPageAfter: (Int) -> Unit,
+    onInsertImageAfter: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selecting by rememberSaveable(cacheKey) { mutableStateOf(false) }
@@ -559,6 +560,7 @@ fun PagePanel(
                         onCopy = { onCopyPages(setOf(page)) },
                         onPaste = { onPasteAfter(page) },
                         onAddPdf = { onInsertPdfAfter(page) },
+                        onAddImage = { onInsertImageAfter(page) },
                         onAddStudy = { onInsertStudyPageAfter(page) }
                     )
                 }
@@ -631,6 +633,7 @@ private fun PageCell(
     onCopy: () -> Unit,
     onPaste: () -> Unit,
     onAddPdf: () -> Unit,
+    onAddImage: () -> Unit,
     onAddStudy: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -763,6 +766,7 @@ private fun PageCell(
                     PageMenuItem(R.string.page_menu_copy, true) { menuOpen = false; onCopy() }
                     PageMenuItem(R.string.page_menu_paste, canPaste) { menuOpen = false; onPaste() }
                     PageMenuItem(R.string.page_menu_add_pdf, true) { menuOpen = false; onAddPdf() }
+                    PageMenuItem(R.string.page_menu_add_image, true) { menuOpen = false; onAddImage() }
                     PageMenuItem(R.string.page_menu_add_study, true) { menuOpen = false; onAddStudy() }
                 }
             }
@@ -834,6 +838,25 @@ fun InsertPositionDialog(
         },
         dismissButton = {
             TextButton(onClick = { onPick(false) }) { Text(stringResource(R.string.insert_after)) }
+        }
+    )
+}
+
+/** Asks which way round the page made from a picture should be. */
+@Composable
+fun ImagePageOrientationDialog(
+    onDismiss: () -> Unit,
+    onPick: (Boolean) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.image_page_title)) },
+        text = { Text(stringResource(R.string.image_page_orientation)) },
+        confirmButton = {
+            TextButton(onClick = { onPick(false) }) { Text(stringResource(R.string.page_portrait)) }
+        },
+        dismissButton = {
+            TextButton(onClick = { onPick(true) }) { Text(stringResource(R.string.page_landscape)) }
         }
     )
 }

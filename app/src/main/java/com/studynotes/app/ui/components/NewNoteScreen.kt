@@ -93,6 +93,10 @@ fun NewNoteDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val (widthPt, heightPt) = size.dimensions(landscape)
+    // A template made from a picture or a PDF page keeps its own shape, whatever size the note is.
+    val pageSize = remember(page) { TemplateLibrary.ownSize(page) }
+    val pageWidthPt = pageSize?.first ?: widthPt
+    val pageHeightPt = pageSize?.second ?: heightPt
     val entries = remember(version) { TemplateLibrary.entries() }
     val shownEntries = entries.filter { entry ->
         (entry.kind == "cover") == showCovers && when (filter) {
@@ -149,7 +153,7 @@ fun NewNoteDialog(
                     Button(enabled = name.isNotBlank() && !importing, onClick = {
                         val pages = buildList {
                             cover?.let { add(PageRef.studyPage(it, widthPt, heightPt)) }
-                            add(PageRef.studyPage(page, widthPt, heightPt, paper, params.toMap()))
+                            add(PageRef.studyPage(page, pageWidthPt, pageHeightPt, paper, params.toMap()))
                         }
                         onCreate(name.trim(), pages)
                     }) {
@@ -171,7 +175,7 @@ fun NewNoteDialog(
                                 NoteTile(cover, stringResource(if (cover == null) R.string.note_add_cover else R.string.note_cover),
                                     showCovers, widthPt, heightPt, PagePaper.WHITE, Modifier.width(100.dp),
                                     longSidePx = 320, onClick = { showCovers = true; focus.clearFocus() })
-                                NoteTile(page, stringResource(R.string.study_pages_section), !showCovers, widthPt, heightPt, paper,
+                                NoteTile(page, stringResource(R.string.study_pages_section), !showCovers, pageWidthPt, pageHeightPt, paper,
                                     Modifier.width(100.dp), params, stack = true, longSidePx = 320,
                                     onClick = { showCovers = false; focus.clearFocus() })
                             }
@@ -212,7 +216,7 @@ fun NewNoteDialog(
                             }
                             Spacer(Modifier.weight(1f))
                             NoteMenu(stringResource(filter.label), NoteTemplateFilter.entries, { stringResource(it.label) }, onChoose = { filter = it })
-                            FilledTonalIconButton(onClick = { focus.clearFocus(); picker.launch(arrayOf("*/*")) }, enabled = !importing) {
+                            FilledTonalIconButton(onClick = { focus.clearFocus(); picker.launch(TEMPLATE_IMPORT_TYPES) }, enabled = !importing) {
                                 Icon(Icons.Default.Add, stringResource(R.string.template_import))
                             }
                         }
@@ -222,8 +226,9 @@ fun NewNoteDialog(
                             Modifier.fillMaxWidth(), onClick = { cover = null })
                     }
                     items(keys, key = { it }) { key ->
+                        val own = remember(key) { TemplateLibrary.ownSize(key) }
                         NoteTile(key, templateLabel(key), if (showCovers) key == cover else key == page,
-                            widthPt, heightPt, if (showCovers) PagePaper.WHITE else paper, Modifier.fillMaxWidth(),
+                            own?.first ?: widthPt, own?.second ?: heightPt, if (showCovers) PagePaper.WHITE else paper, Modifier.fillMaxWidth(),
                             onClick = {
                                 focus.clearFocus()
                                 if (showCovers) cover = key else if (page != key) { page = key; params = hashMapOf() }

@@ -153,7 +153,7 @@ fun paperInks(id: String?): PaperInks = when (PagePaper.of(id)) {
     )
 }
 
-/** Draws the study pages the app makes itself: shaped pages, and covers for the first page of a note. */
+/** Draws the study pages the app makes itself: the shaped pages a note is written on. */
 object StudyPageTemplates {
     const val BLANK = "blank"
     const val RULED = "ruled"
@@ -164,17 +164,14 @@ object StudyPageTemplates {
     const val TWO_COL = "twocol"
     const val CHECKLIST = "checklist"
 
-    const val COVER_BAND = "cover_band"
-    const val COVER_FRAME = "cover_frame"
-    const val COVER_ARC = "cover_arc"
-    const val COVER_STRIPES = "cover_stripes"
-    const val COVER_DOTS = "cover_dots"
-
     /** Page shapes, in the order the picker shows them. */
     val PAGES = listOf(RULED, WIDE, GRID, DOT, CORNELL, TWO_COL, CHECKLIST, BLANK)
 
-    /** Covers: the first page of a note, drawn with the same lines the pages are drawn with. */
-    val COVERS = listOf(COVER_BAND, COVER_FRAME, COVER_ARC, COVER_STRIPES, COVER_DOTS)
+    /**
+     * Covers the app draws itself. There are none: the covers are the designs imported from the
+     * template files, and this stays for the callers that ask which keys are covers.
+     */
+    val COVERS: List<String> = emptyList()
 
     fun isCover(style: String?): Boolean = style != null && COVERS.contains(style)
 
@@ -196,19 +193,6 @@ object StudyPageTemplates {
         color = 0xFFB9B2A0.toInt()
         style = Paint.Style.FILL
     }
-    private val accent = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = 0xFF8C5A2B.toInt()
-    }
-    private val accentLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        color = 0xFF8C5A2B.toInt()
-    }
-    private val titleBar = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = 0xFFFFFFFF.toInt()
-    }
 
     @Synchronized // Legacy shapes reuse mutable Paint objects across reader and thumbnail renders.
     fun draw(
@@ -228,8 +212,6 @@ object StudyPageTemplates {
         rule.color = inks.rule
         softRule.color = inks.softRule
         dotPaint.color = inks.dot
-        accent.color = inks.accent
-        accentLine.color = inks.accent
         canvas.drawRect(0f, 0f, width, height, paperPaint)
         if (width <= 1f || height <= 1f || style == null) return
         // A template the app imported or ships as a file is drawn by the template engine; the shapes
@@ -323,94 +305,7 @@ object StudyPageTemplates {
                     y += step
                 }
             }
-            COVER_BAND -> {
-                accent.color = 0xFF8C5A2B.toInt()
-                canvas.drawRect(0f, 0f, width, height * 0.34f, accent)
-                titleLines(canvas, width * 0.1f, height * 0.14f, width * 0.62f, unit, 3, titleBar)
-                titleLines(canvas, width * 0.1f, height * 0.46f, width * 0.8f, unit, 6, softRule, height * 0.075f)
-            }
-            COVER_FRAME -> {
-                accentLine.color = 0xFF6B7F8C.toInt()
-                accentLine.strokeWidth = max(1.4f, unit / 300f)
-                val inset = unit * 0.06f
-                canvas.drawRect(inset, inset, width - inset, height - inset, accentLine)
-                accentLine.strokeWidth = max(0.8f, unit / 620f)
-                val inner = inset * 1.35f
-                canvas.drawRect(inner, inner, width - inner, height - inner, accentLine)
-                titleLines(canvas, width * 0.2f, height * 0.26f, width * 0.6f, unit, 3, rule, height * 0.06f)
-                titleLines(canvas, width * 0.2f, height * 0.46f, width * 0.6f, unit, 5, softRule, height * 0.07f)
-            }
-            COVER_ARC -> {
-                accent.color = 0xFFB0743F.toInt()
-                accent.alpha = 40
-                canvas.drawCircle(width, height, min(width, height) * 0.62f, accent)
-                accent.alpha = 255
-                accentLine.color = 0xFFB0743F.toInt()
-                accentLine.strokeWidth = max(1.6f, unit / 280f)
-                canvas.drawCircle(width, height, min(width, height) * 0.62f, accentLine)
-                titleLines(canvas, width * 0.1f, height * 0.16f, width * 0.66f, unit, 3, rule, height * 0.062f)
-                titleLines(canvas, width * 0.1f, height * 0.36f, width * 0.5f, unit, 4, softRule, height * 0.07f)
-            }
-            COVER_STRIPES -> {
-                accent.color = 0xFF8C5A2B.toInt()
-                canvas.drawRect(0f, 0f, width * 0.045f, height, accent)
-                accentLine.color = 0xFF8C5A2B.toInt()
-                accentLine.alpha = 55
-                accentLine.strokeWidth = max(2f, unit / 220f)
-                val gap = unit * 0.055f
-                var i = -4
-                while (i < 12) {
-                    val x = width - i * gap
-                    canvas.drawLine(x, 0f, x - height * 0.5f, height * 0.5f, accentLine)
-                    i++
-                }
-                accentLine.alpha = 255
-                titleLines(canvas, width * 0.12f, height * 0.2f, width * 0.55f, unit, 3, rule, height * 0.062f)
-                titleLines(canvas, width * 0.12f, height * 0.62f, width * 0.76f, unit, 4, softRule, height * 0.07f)
-            }
-            COVER_DOTS -> {
-                val radius = max(0.7f, unit / 520f)
-                dotPaint.color = 0xFFA89C86.toInt()
-                var y = height * 0.08f
-                while (y < height * 0.9f) {
-                    var x = width * 0.08f
-                    while (x < width * 0.92f) {
-                        canvas.drawCircle(x, y, radius, dotPaint)
-                        x += unit * 0.06f
-                    }
-                    y += unit * 0.06f
-                }
-                dotPaint.color = 0xFFB9B2A0.toInt()
-                accent.color = 0xFF8C5A2B.toInt()
-                canvas.drawRect(0f, height * 0.88f, width, height, accent)
-                titleLines(canvas, width * 0.14f, height * 0.22f, width * 0.6f, unit, 3, rule, height * 0.062f)
-            }
             else -> Unit
-        }
-    }
-
-    /** Rows of rounded bars standing in for a written title, so a cover looks finished before it is used. */
-    private fun titleLines(
-        canvas: Canvas,
-        left: Float,
-        top: Float,
-        width: Float,
-        unit: Float,
-        count: Int,
-        paint: Paint,
-        gap: Float = unit * 0.055f
-    ) {
-        val height = max(1.6f, unit / 190f)
-        val fill = paint.style == Paint.Style.STROKE
-        val bar = if (fill) rule else paint
-        for (i in 0 until count) {
-            val lineWidth = if (i == count - 1) width * 0.62f else width
-            val y = top + i * gap
-            if (fill) {
-                canvas.drawLine(left, y, left + lineWidth, y, bar)
-            } else {
-                canvas.drawRoundRect(left, y, left + lineWidth, y + height, height / 2f, height / 2f, bar)
-            }
         }
     }
 }

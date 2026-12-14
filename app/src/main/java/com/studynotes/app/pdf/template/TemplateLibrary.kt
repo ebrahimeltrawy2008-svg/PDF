@@ -10,9 +10,15 @@ import java.io.FileOutputStream
 import java.util.zip.ZipFile
 
 /**
- * The page templates the app knows: the examples that ship inside it, and the ones the user imports.
- * A template that draws pictures is a package (a ZIP with `template.json` and its pictures inside),
- * kept as a file so the pictures never sit in the heap.
+ * The page templates the app knows: the designs that ship inside it, and the ones the user imports.
+ *
+ * A template is one of two things. It is a design drawn from an `.xtemplate` file (a JSON document,
+ * or a package with its pictures inside), which is what the app ships and what an older version let
+ * the user import. Or, since templates are imported as pictures and PDFs, it is a picture file or one
+ * page of a PDF: a picture is a single template page shaped like the picture, and a PDF gives one
+ * template page per page of the PDF, each shaped like that page.
+ *
+ * A design that draws pictures is a package, kept as a file so the pictures never sit in the heap.
  */
 object TemplateLibrary {
 
@@ -25,8 +31,20 @@ object TemplateLibrary {
         val kind: String,
         val asset: String?,
         val file: File?,
-        val imported: Boolean
-    )
+        val imported: Boolean,
+        /** The page shape the template asks for, in points; 0 when the page it sits on decides. */
+        val widthPt: Float = 0f,
+        val heightPt: Float = 0f,
+        /** The page of [file] this entry stands for, when the template is a page of a PDF; -1 otherwise. */
+        val pdfPage: Int = -1
+    ) {
+        /** True when the template carries its own page shape, as an imported picture or PDF page does. */
+        val hasOwnSize: Boolean get() = widthPt > 1f && heightPt > 1f
+
+        /** True when the template draws a picture or a PDF page rather than an `.xtemplate` design. */
+        val isPicture: Boolean get() =
+            pdfPage >= 0 || (file != null && TemplateMedia.isImage(file.name))
+    }
 
     private const val ASSET_DIR = "templates/examples"
     private const val EXT = ".xtemplate"
@@ -45,7 +63,8 @@ object TemplateLibrary {
     private val pictures = HashMap<String, TemplatePictures>()
     private val bundledFiles = HashMap<String, File>()
 
-    /** Reads the template list. Cheap: a package is only copied out of the APK the first time it is drawn. */
+    /** Reads the template list. Cheap: a design is only read when it is drawn, and an imported PDF is
+     * listed from the page sizes written beside it when it was imported. */
     fun init(context: Context) {
         val app = context.applicationContext
         assets = app.assets
@@ -54,20 +73,53 @@ object TemplateLibrary {
     }
 
     fun reload() {
-        val am = assets ?: return
         val found = ArrayList<Entry>()
-        val names = runCatching { am.list(ASSET_DIR) }.getOrNull() ?: emptyArray()
+        val am = assets
+        val names = if (am == null) emptyArray() else runCatching { am.list(ASSET_DIR) }.getOrNull() ?: emptyArray()
         for (name in names.sorted()) {
             if (!name.endsWith(EXT)) continue
-            val key = "x:$name"
-            val file = runCatching { readTemplate(am, "$ASSET_DIR/$name") }.getOrNull() ?: continue
-            found += Entry(key, file.name, file.kind, "$ASSET_DIR/$name", null, false)
+            val file = runCatching { readTemplate(am!!, "$ASSET_DIR/$name") }.getOrNull() ?: continue
+            found += Entry("x:$name", file.name, file.kind, "$ASSET_DIR/$name", null, false)
         }
         val importedDir = File(dir, "imported")
         importedDir.listFiles()?.sortedBy { it.name }?.forEach { f ->
-            if (!f.isFile || !f.name.endsWith(EXT)) return@forEach
-            val t = runCatching { readFile(f) }.getOrNull() ?: return@forEach
-            found += Entry("i:${f.name}", t.name, t.kind, null, f, true)
+            if (!f.isFile || f.length() == 0L) return@forEach
+            when {
+                f.name.endsWith(EXT) -> {
+                    val t = runCatching { readFile(f) }.getOrNull() ?: return@forEach
+                    found += Entry("i:${f.name}", t.name, t.kind, null, f, true)
+                }
+                TemplateMedia.isImage(f.name) -> {
+                    val size = TemplateMedia.imageSize(f) ?: return@forEach
+                    found += Entry(
+                        key = "i:${f.name}",
+                        name = TemplateMedia.prettyName(f),
+                        kind = "page",
+                        asset = null,
+                        file = f,
+                        imported = true,
+                        widthPt = size.first,
+                        heightPt = size.second
+                    )
+                }
+                TemplateMedia.isPdf(f.name) -> {
+                    val name = TemplateMedia.prettyName(f)
+                    TemplateMedia.readPageList(f).forEachIndexed { page, size ->
+                        found += Entry(
+                            key = "i:${f.name}#$page",
+                            name = if (page == 0) name else "$name · ${page + 1}",
+                            kind = "page",
+                            asset = null,
+                            file = f,
+                            imported = true,
+                            widthPt = size.first,
+                            heightPt = size.second,
+                            pdfPage = page
+                        )
+                    }
+                }
+                else -> Unit
+            }
         }
         entries = found
     }
@@ -77,9 +129,22 @@ object TemplateLibrary {
 
     fun entry(key: String): Entry? = entries.firstOrNull { it.key == key }
 
+    /** The page shape a template asks for, or null when the page it is put on decides. */
+    fun ownSize(key: String): Pair<Float, Float>? {
+        val e = entry(key) ?: return null
+        return if (e.hasOwnSize) e.widthPt to e.heightPt else null
+    }
+
+    /** The shape a template's card shows: its own when it has one, the picker's page otherwise. */
+    fun ownAspect(key: String): Float? = ownSize(key)?.let { it.first / it.second }
+
     fun template(key: String): Template? {
         if (templates.containsKey(key)) return templates[key]
         val e = entry(key) ?: return null
+        if (e.isPicture) {
+            templates[key] = null
+            return null
+        }
         val t = runCatching {
             if (e.file != null) readFile(e.file) else readTemplate(assets ?: return null, e.asset ?: return null)
         }.getOrNull()
@@ -106,6 +171,11 @@ object TemplateLibrary {
         accent: Int,
         minLinePx: Float = 0f
     ) {
+        val picture = pictureFor(key)
+        if (picture != null) {
+            TemplateMedia.draw(canvas, picture, widthPx, heightPx)
+            return
+        }
         val t = template(key) ?: return
         val scale = (widthPx / pageWmm).toFloat()
         val out = TemplateLayout(t, values, ink, accent).layout(pageWmm, pageHmm)
@@ -128,38 +198,72 @@ object TemplateLibrary {
         if (pkg == null) TemplatePictures.NONE else PackagePictures(pkg)
     }
 
-    /** Copies a picked file in as a template the user keeps; null when it does not read as one. */
+    /**
+     * Copies a picked picture or PDF in as a template the user keeps: a picture becomes one template
+     * page shaped like the picture, and a PDF becomes one template page per page of the PDF. Anything
+     * else is refused, and so is a file that does not read.
+     */
     fun import(context: Context, uri: Uri, name: String?): Entry? {
         val base = dir ?: return null
         val target = File(base, "imported").apply { mkdirs() }
-        val safe = (name ?: uri.lastPathSegment ?: "template").substringAfterLast('/').substringAfterLast(':')
-        val fileName = (safe.ifBlank { "template" }.removeSuffix(EXT)) + EXT
-        val out = File(target, uniqueName(target, fileName))
-        val ok = runCatching {
+        val type = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
+        val picked = (name ?: displayName(context, uri) ?: uri.lastPathSegment ?: "template")
+            .substringAfterLast('/')
+            .substringAfterLast(':')
+        val extension = picked.substringAfterLast('.', "").lowercase()
+        val imageExtension = when {
+            TemplateMedia.IMAGE_TYPES.contains(extension) -> extension
+            type == "image/png" -> "png"
+            type == "image/jpeg" -> "jpg"
+            type == "image/webp" -> "webp"
+            else -> null
+        }
+        val asPdf = extension == "pdf" || type == "application/pdf"
+        if (imageExtension == null && !asPdf) return null
+        val suffix = imageExtension ?: "pdf"
+        val stem = (if (extension.isNotEmpty()) picked.removeSuffix(".$extension") else picked)
+            .replace(Regex("[\\\\/:*?\"<>|]"), " ")
+            .trim()
+            .ifBlank { "template" }
+        val out = File(target, uniqueName(target, "$stem.$suffix"))
+        val copied = runCatching {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(out).use { input.copyTo(it) }
                 true
             } ?: false
         }.getOrDefault(false)
-        if (!ok || out.length() == 0L) {
-            out.delete()
-            return null
-        }
-        val t = runCatching { readFile(out) }.getOrNull()
-        if (t == null) {
+        if (!copied || out.length() == 0L) {
             out.delete()
             return null
         }
         templates.clear()
-        reload()
-        return entry("i:${out.name}")
+        val added = if (asPdf) {
+            val pages = TemplateMedia.writePageList(out)
+            if (pages.isNullOrEmpty()) {
+                out.delete()
+                return null
+            }
+            reload()
+            entry("i:${out.name}#0")
+        } else {
+            if (TemplateMedia.imageSize(out) == null) {
+                out.delete()
+                return null
+            }
+            reload()
+            entry("i:${out.name}")
+        }
+        if (added == null) out.delete()
+        return added
     }
 
     fun remove(key: String): Boolean {
         val e = entry(key) ?: return false
         if (!e.imported) return false
-        val gone = runCatching { e.file?.delete() ?: false }.getOrDefault(false)
-        templates.remove(key)
+        val file = e.file
+        val gone = runCatching { file?.delete() ?: false }.getOrDefault(false)
+        if (file != null && TemplateMedia.isPdf(file.name)) runCatching { TemplateMedia.pageListFile(file).delete() }
+        templates.keys.filter { it.startsWith("i:${file?.name ?: ""}") }.forEach { templates.remove(it) }
         pictures.remove(key)
         reload()
         return gone
@@ -167,12 +271,38 @@ object TemplateLibrary {
 
     // ---- reading ----
 
+    /** A picture the template is made of: an imported picture, or a page of an imported PDF. */
+    private fun pictureFor(key: String): TemplateMedia.Source? {
+        val pagePicture = TemplateMedia.pageImageFile(key)
+        if (pagePicture != null) {
+            return if (pagePicture.isFile) TemplateMedia.Source(pagePicture, 0, true) else null
+        }
+        val e = entry(key) ?: return null
+        val file = e.file ?: return null
+        return when {
+            e.pdfPage >= 0 -> TemplateMedia.Source(file, e.pdfPage, false)
+            TemplateMedia.isImage(file.name) -> TemplateMedia.Source(file, 0, true)
+            else -> null
+        }
+    }
+
+    /** The name a picked file carries, which is what tells a picture from a PDF when the type does not. */
+    private fun displayName(context: Context, uri: Uri): String? = runCatching {
+        context.contentResolver
+            .query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    }.getOrNull()
+
     private fun uniqueName(dir: File, name: String): String {
-        if (!File(dir, name).exists()) return name
-        val stem = name.removeSuffix(EXT)
+        val taken = { candidate: String ->
+            File(dir, candidate).exists() || File(dir, candidate + ".pages").exists()
+        }
+        if (!taken(name)) return name
+        val stem = name.substringBeforeLast('.')
+        val extension = name.substringAfterLast('.', "")
         var n = 2
-        while (File(dir, "$stem ($n)$EXT").exists()) n++
-        return "$stem ($n)$EXT"
+        while (taken("$stem ($n).$extension")) n++
+        return "$stem ($n).$extension"
     }
 
     /** Reads one bundled template, taking only `template.json` out of a package so its pictures stay on disk. */
