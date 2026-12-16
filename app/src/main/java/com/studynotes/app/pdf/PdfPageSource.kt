@@ -52,7 +52,7 @@ class PdfPageSource(
     private var refs: List<PageRef> = emptyList()
 
     @Volatile
-    private var sizes: List<SizeF> = emptyList()
+    private var sizes: MutableList<SizeF> = mutableListOf()
 
     /** Guards [closed] and [generation]; never held while rendering. */
     private val stateLock = Any()
@@ -78,6 +78,9 @@ class PdfPageSource(
 
     /** Page sizes already read from the file, by page identity, so a reorder keeps them. */
     private val measuredSizes = HashMap<String, SizeF>()
+
+    /** Which pages share each size key, so one measured page updates only its own entries. */
+    private var sizeIndex: Map<String, List<Int>> = emptyMap()
 
     /** Goes up when a page turns out to be a different size than assumed, so the view can re-lay out. */
     @Volatile
@@ -138,9 +141,11 @@ class PdfPageSource(
                 return false
             }
             refs = list
-            // Measure the host PDF as before. Other PDFs are opened and measured on demand,
-            // so reopening a combined document does not open every inserted file upfront.
-            for (ref in list) if (!ref.isTemplate && ref.isOwnFile) measureLocked(ref, own.renderer, silent = true)
+            // Only the first page is measured here, to have a size to lay the document out with.
+            // Every other page is measured the first time it is drawn, which is where the size is
+            // actually needed: measuring all of them up front opened every page of the file before
+            // the reader could show the first one, and that is what made large files slow to open.
+            list.firstOrNull { !it.isTemplate && it.isOwnFile }?.let { measureLocked(it, own.renderer, silent = true) }
             list.firstOrNull { !it.isTemplate }?.let { first ->
                 measuredSizes[sizeKey(first)]?.let { fallbackSize = it }
             }
@@ -343,7 +348,12 @@ class PdfPageSource(
     private fun rebuildSizesLocked() {
         sizes = refs.map { ref ->
             measuredSizes[sizeKey(ref)] ?: if (ref.isTemplate) templateSize(ref) else fallbackSize
+        }.toMutableList()
+        val index = HashMap<String, MutableList<Int>>(refs.size)
+        refs.forEachIndexed { i, ref ->
+            index.getOrPut(sizeKey(ref)) { ArrayList(1) }.add(i)
         }
+        sizeIndex = index
     }
 
     /** Reads one page's real size. Cheap once, ruinous six hundred times in a row, so it is lazy. */
@@ -358,19 +368,21 @@ class PdfPageSource(
         }
         measuredSizes[key] = size
         var changed = false
-        val updated = sizes.toMutableList()
-        for (i in refs.indices) {
-            if (sizeKey(refs[i]) != key) continue
-            if (i >= updated.size) continue
-            val old = updated[i]
-            updated[i] = size
-            if (kotlin.math.abs(old.width - size.width) > size.width * 0.015f ||
-                kotlin.math.abs(old.height - size.height) > size.height * 0.015f
-            ) {
-                changed = true
+        // Only the entries that carry this size are touched, so measuring a page costs the same
+        // whether the document has ten pages or a thousand.
+        val targets = sizeIndex[key]
+        if (targets != null) {
+            for (i in targets) {
+                if (i >= sizes.size) continue
+                val old = sizes[i]
+                sizes[i] = size
+                if (kotlin.math.abs(old.width - size.width) > size.width * 0.015f ||
+                    kotlin.math.abs(old.height - size.height) > size.height * 0.015f
+                ) {
+                    changed = true
+                }
             }
         }
-        sizes = updated
         if (changed && !silent) sizeToken++
     }
 

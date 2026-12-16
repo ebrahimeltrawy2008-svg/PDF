@@ -337,9 +337,21 @@ fun PdfViewerScreen(
         if (quickLoaded) settings.setQuickBarVisible(toolState.quickBarVisible)
     }
     LaunchedEffect(toolState.tabsVisible, quickLoaded) {
-        if (quickLoaded) settings.setShowFileTabs(toolState.tabsVisible)
+        if (quickLoaded) {
+            settings.setShowFileTabs(toolState.tabsVisible)
+            // With the tabs off nothing is open as a tab, so the list is emptied and the other
+            // documents are let go instead of being kept quietly in memory. Switching the tabs
+            // back on then starts from the document he is reading, not from everything he ever
+            // opened while they were hidden.
+            if (!toolState.tabsVisible) {
+                settings.clearOpenTabs()
+                PdfSourceCache.keepOnly(documentId)
+            }
+        }
     }
-    LaunchedEffect(documentId) { settings.addOpenTab(documentId) }
+    LaunchedEffect(documentId, toolState.tabsVisible) {
+        if (toolState.tabsVisible) settings.addOpenTab(documentId)
+    }
     LaunchedEffect(openTabIds) {
         val titles = LinkedHashMap<Long, String>()
         for (id in openTabIds) {
@@ -372,6 +384,10 @@ fun PdfViewerScreen(
         val landing = viewModel.pendingPage.value ?: document?.lastOpenedPage ?: 0
         val s = PdfSourceCache.openIfNeeded(context, documentId, uriString, pageLayout)
         if (s != null) {
+            // One page open, for the page that is about to be shown: its real size is known before
+            // the first frame, so the layout never shifts under the reader. The rest of the pages
+            // are measured as they are drawn.
+            s.measuredPageSize(landing.coerceIn(0, (s.pageCount - 1).coerceAtLeast(0)))
             viewModel.resetPages()
             initialPage = landing.coerceIn(0, (s.pageCount - 1).coerceAtLeast(0))
             currentPage = initialPage
@@ -387,8 +403,12 @@ fun PdfViewerScreen(
             openFailed = true
         }
     }
-    LaunchedEffect(openTabIds, source) {
-        if (source == null) return@LaunchedEffect
+    LaunchedEffect(openTabIds, source, toolState.tabsVisible) {
+        if (source == null || !toolState.tabsVisible) return@LaunchedEffect
+        // Let the page being read land first. Warming the other tabs opens real documents on the
+        // same IO and the same renderer lock, and starting that while the first page is still being
+        // drawn is what made a large file feel slow to arrive.
+        delay(1200)
         // Only the tabs next to this one are kept warm: opening every tab would push the file being
         // read out of the cache and cost memory the tablet does not have.
         for (id in openTabIds.take(3)) {

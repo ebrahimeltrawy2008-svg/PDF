@@ -60,6 +60,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -92,6 +93,7 @@ import com.studynotes.app.pdf.StudyPageTemplates
 import com.studynotes.app.ui.components.GlassSurface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 private const val THUMB_WIDTH_PX = 260
@@ -346,6 +348,12 @@ fun PagePanel(
         // A page asked for before the panel was closed again is still waiting; pick the queue up now.
         signal.trySend(Unit)
         for (unused in signal) {
+            // While the grid is being dragged or flung, a page render must not queue behind a batch
+            // of thumbnails. Waiting here keeps the page you are looking at responsive, and the
+            // cells that are already on screen keep their pictures, so nothing goes blank.
+            if (gridState.isScrollInProgress) {
+                snapshotFlow { gridState.isScrollInProgress }.first { !it }
+            }
             while (true) {
                 val page = synchronized(pending) {
                     val next = pending.minByOrNull { kotlin.math.abs(it - currentNow) } ?: return@synchronized null

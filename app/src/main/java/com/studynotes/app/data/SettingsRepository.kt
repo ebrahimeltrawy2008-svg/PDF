@@ -263,6 +263,11 @@ class SettingsRepository(context: Context) {
         store.edit { it[Keys.OPEN_TABS] = ids.joinToString(",") }
     }
 
+    /** Forgets every open tab: nothing is kept unless it is open as a tab right now. */
+    suspend fun clearOpenTabs() {
+        store.edit { prefs -> prefs[Keys.OPEN_TABS] = "" }
+    }
+
     suspend fun removeOpenTab(documentId: Long) {
         store.edit { prefs ->
             val tabs = parseTabs(prefs[Keys.OPEN_TABS]).filter { it != documentId }

@@ -32,6 +32,19 @@ object PdfSourceCache {
     }
 
     /**
+     * Closes every open source except [keep]. Used when the tabs are switched off: without tabs
+     * nothing but the document on screen is being held, so nothing else should stay in memory.
+     */
+    fun keepOnly(keep: Long?) {
+        val toClose: List<PdfPageSource>
+        synchronized(map) {
+            val drop = map.keys.filter { it != keep }
+            toClose = drop.mapNotNull { map.remove(it) }
+        }
+        toClose.forEach { it.close() }
+    }
+
+    /**
      * Returns the open source for [id], opening it if needed. [layoutJson] is the document's stored page
      * layout; a source opened with an older layout is replaced, so a page that was deleted, moved or
      * inserted never shows the previous arrangement.
