@@ -49,7 +49,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.studynotes.app.ui.theme.LocalGlassColors
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -104,9 +103,10 @@ fun FrostedPanel(
     val tailPadLeft = if (tail?.side == TailSide.Left) TAIL_WIDTH else 0.dp
     val tailPadRight = if (tail?.side == TailSide.Right) TAIL_WIDTH else 0.dp
     val tailPadBottom = if (tail?.side == TailSide.Bottom) TAIL_HEIGHT else 0.dp
-    // Dark mode wears the same glass as the toolbars: mostly opaque, so the page behind the panel
-    // stops competing with the controls in front of it. The light glass is left exactly as it was.
-    val tint = if (dark) LocalGlassColors.current.container else Color(0x7AFFFFFF)
+    // Dark mode sits between the two failures: dense enough that the page behind stops competing
+    // with the controls in front, open enough that the frost and what is under it still read. The
+    // light glass is left exactly as it was.
+    val tint = if (dark) Color(0xA61A1820) else Color(0x7AFFFFFF)
     val rim = if (dark) Color(0x3DFFFFFF) else Color(0x66FFFFFF)
     val blurPx = with(LocalDensity.current) { (if (dark) BLUR_DARK else BLUR_LIGHT).toPx() }
     val hostView = LocalView.current

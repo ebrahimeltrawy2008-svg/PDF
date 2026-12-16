@@ -121,6 +121,23 @@ private fun thumbKeyFor(documentKey: String, ref: PageRef?): String {
     }
 }
 
+/**
+ * One key per page in document order. A page is named by what it holds, so the grid keeps a page's
+ * cell through a reorder; a page that was copied and pasted holds exactly what its original holds,
+ * so the second one, and every later copy, gets a numbered suffix. Without that, two cells share a
+ * key and Compose throws, which is what made the panel close the app after a paste and refuse to
+ * open again for that document.
+ */
+private fun pageKeysFor(documentKey: String, refs: List<PageRef?>): List<String> {
+    val seen = HashMap<String, Int>(refs.size)
+    return refs.map { ref ->
+        val base = thumbKeyFor(documentKey, ref)
+        val n = (seen[base] ?: 0) + 1
+        seen[base] = n
+        if (n == 1) base else "$base#$n"
+    }
+}
+
 private object PageThumbs {
     private const val DISK_BUDGET_BYTES = 24L * 1024 * 1024
     private const val DISK_MAX_FILES = 600
@@ -307,6 +324,9 @@ fun PagePanel(
     // The pages in the document's own order, so every cell can be keyed by the page itself rather
     // than by its place in the list: a move then only reorders cells, it never rebinds one.
     val refs = remember(source, layoutToken) { source?.pageOrder().orEmpty() }
+    // One stable key per page index, so a duplicated page keeps its own cell and a drag still
+    // carries the page it picked up.
+    val pageKeys = remember(documentKey, refs) { pageKeysFor(documentKey, refs) }
     val thumbs = remember(documentKey) { androidx.compose.runtime.mutableStateMapOf<String, Bitmap>() }
     fun pageKeyOf(page: Int): String = thumbKeyFor(documentKey, refs.getOrNull(page))
     val pending = remember(cacheKey) { mutableSetOf<Int>() }
@@ -492,7 +512,7 @@ fun PagePanel(
             ) {
                 items(
                     count = shownOrder.size,
-                    key = { slot -> thumbKeyFor(documentKey, refs.getOrNull(shownOrder[slot])) }
+                    key = { slot -> pageKeys.getOrElse(shownOrder[slot]) { "p$slot" } }
                 ) { slot ->
                     val page = shownOrder[slot]
                     val dragging = slot == draggingSlot

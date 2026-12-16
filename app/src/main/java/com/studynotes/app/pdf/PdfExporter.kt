@@ -19,11 +19,19 @@ import kotlin.math.roundToInt
 
 object PdfExporter {
 
-    private const val TARGET_WIDTH_PX = 1600f
+    /**
+     * How finely each page is drawn. 300 dpi is the resolution printed pages and most scans carry,
+     * so an exported page matches the original instead of looking soft next to it.
+     */
+    private const val TARGET_DPI = 300f
+
+    /** The most pixels one page may take: a 3 GB tablet has to hold the page while it is drawn. */
+    private const val MAX_LONG_SIDE_PX = 3200
 
     /**
      * Writes a new PDF with one page per page the reader sees, in the same order, with the ink and tapes
-     * drawn on top. Pages become images, so the original text layer is not kept. Pages that were deleted
+     * drawn on top. Each page is drawn at [TARGET_DPI], so the export keeps the sharpness of the
+     * original; the ink, the text and the tapes stay vector on top of it. Pages that were deleted
      * from the document are not written; study pages and inserted PDFs are written where they sit.
      */
     suspend fun export(
@@ -51,8 +59,15 @@ object PdfExporter {
                     val size = source.measuredPageSize(index)
                     val widthPt = if (size.width > 1f) size.width else 595f
                     val heightPt = if (size.height > 1f) size.height else 842f
-                    val scale = (TARGET_WIDTH_PX / widthPt).coerceIn(1f, 3f)
-                    val bitmapWidth = (widthPt * scale).roundToInt().coerceAtLeast(1)
+                    val scale = (TARGET_DPI / 72f).coerceAtLeast(1f)
+                    val wantedWidth = (widthPt * scale).roundToInt().coerceAtLeast(1)
+                    val wantedHeight = (heightPt * scale).roundToInt().coerceAtLeast(1)
+                    val longSide = maxOf(wantedWidth, wantedHeight)
+                    val bitmapWidth = if (longSide > MAX_LONG_SIDE_PX) {
+                        (wantedWidth.toLong() * MAX_LONG_SIDE_PX / longSide).toInt().coerceAtLeast(1)
+                    } else {
+                        wantedWidth
+                    }
                     val bitmap = source.renderForExport(index, bitmapWidth)
 
                     val info = PdfDocument.PageInfo.Builder(
