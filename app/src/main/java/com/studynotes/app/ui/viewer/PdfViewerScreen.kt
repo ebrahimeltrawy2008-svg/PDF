@@ -277,6 +277,10 @@ fun PdfViewerScreen(
     var tabTitles by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
     var tabsBottomPx by remember { mutableIntStateOf(0) }
     val configuration = LocalConfiguration.current
+    LaunchedEffect(configuration.orientation) {
+        // The tab bar is about to be measured again in the new orientation.
+        tabsBottomPx = 0
+    }
     val wideLandscape = configuration.smallestScreenWidthDp >= 600 &&
         configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val fileTabs = openTabIds.mapNotNull { id ->
@@ -337,21 +341,9 @@ fun PdfViewerScreen(
         if (quickLoaded) settings.setQuickBarVisible(toolState.quickBarVisible)
     }
     LaunchedEffect(toolState.tabsVisible, quickLoaded) {
-        if (quickLoaded) {
-            settings.setShowFileTabs(toolState.tabsVisible)
-            // With the tabs off nothing is open as a tab, so the list is emptied and the other
-            // documents are let go instead of being kept quietly in memory. Switching the tabs
-            // back on then starts from the document he is reading, not from everything he ever
-            // opened while they were hidden.
-            if (!toolState.tabsVisible) {
-                settings.clearOpenTabs()
-                PdfSourceCache.keepOnly(documentId)
-            }
-        }
+        if (quickLoaded) settings.setShowFileTabs(toolState.tabsVisible)
     }
-    LaunchedEffect(documentId, toolState.tabsVisible) {
-        if (toolState.tabsVisible) settings.addOpenTab(documentId)
-    }
+    LaunchedEffect(documentId) { settings.addOpenTab(documentId) }
     LaunchedEffect(openTabIds) {
         val titles = LinkedHashMap<Long, String>()
         for (id in openTabIds) {
@@ -384,10 +376,6 @@ fun PdfViewerScreen(
         val landing = viewModel.pendingPage.value ?: document?.lastOpenedPage ?: 0
         val s = PdfSourceCache.openIfNeeded(context, documentId, uriString, pageLayout)
         if (s != null) {
-            // One page open, for the page that is about to be shown: its real size is known before
-            // the first frame, so the layout never shifts under the reader. The rest of the pages
-            // are measured as they are drawn.
-            s.measuredPageSize(landing.coerceIn(0, (s.pageCount - 1).coerceAtLeast(0)))
             viewModel.resetPages()
             initialPage = landing.coerceIn(0, (s.pageCount - 1).coerceAtLeast(0))
             currentPage = initialPage
@@ -403,12 +391,8 @@ fun PdfViewerScreen(
             openFailed = true
         }
     }
-    LaunchedEffect(openTabIds, source, toolState.tabsVisible) {
-        if (source == null || !toolState.tabsVisible) return@LaunchedEffect
-        // Let the page being read land first. Warming the other tabs opens real documents on the
-        // same IO and the same renderer lock, and starting that while the first page is still being
-        // drawn is what made a large file feel slow to arrive.
-        delay(1200)
+    LaunchedEffect(openTabIds, source) {
+        if (source == null) return@LaunchedEffect
         // Only the tabs next to this one are kept warm: opening every tab would push the file being
         // read out of the cache and cost memory the tablet does not have.
         for (id in openTabIds.take(3)) {
@@ -429,11 +413,21 @@ fun PdfViewerScreen(
             val existing = editor.existing
             if (existing == null) {
                 if (text.isNotEmpty()) {
-                    val x = editor.x.coerceIn(0f, 0.8f)
+                    // The box starts where the finger touched. Text that reads right to left grows
+                    // leftwards from that point, so its right edge stays under the finger; text
+                    // that reads left to right grows rightwards from it.
+                    val width = 0.5f
+                    val tapX = editor.x.coerceIn(0f, 1f)
+                    val rightToLeft = toolState.textAlign == 2
+                    val x = if (rightToLeft) {
+                        (tapX - width).coerceIn(0f, 1f - width)
+                    } else {
+                        tapX.coerceIn(0f, 1f - width)
+                    }
                     val box = TextData(
                         x = x,
                         y = editor.y.coerceIn(0f, 0.98f),
-                        width = minOf(0.5f, 1f - x - 0.02f),
+                        width = width,
                         text = text,
                         colorArgb = toolState.textColorArgb,
                         size = toolState.textSize,
@@ -1059,7 +1053,15 @@ fun PdfViewerScreen(
                 ToolbarEdge.LEFT -> slideOutHorizontally { -it } + fadeOut()
                 ToolbarEdge.RIGHT -> slideOutHorizontally { it } + fadeOut()
             }
-            val tabsPad = if (showTabs) with(density) { tabsBottomPx.toDp() } else 0.dp
+            // The tab bar is measured in the orientation it was drawn in. After a rotation that
+            // measurement belongs to the old screen, and a stale one can push a side-docked bar
+            // past the bottom of the new one, which is how it ended up outside the screen.
+            val tabsRoom = with(density) { (containerSize.height * 0.25f).toDp() }
+            val tabsPad = if (showTabs && tabsBottomPx > 0) {
+                with(density) { tabsBottomPx.toDp() }.coerceAtMost(tabsRoom)
+            } else {
+                0.dp
+            }
             val dockModifier = when (edge) {
                 ToolbarEdge.TOP -> Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = tabsPad)
                 ToolbarEdge.BOTTOM -> Modifier.align(Alignment.BottomCenter).fillMaxWidth()

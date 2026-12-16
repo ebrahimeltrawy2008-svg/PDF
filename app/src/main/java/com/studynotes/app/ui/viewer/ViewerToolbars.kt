@@ -528,8 +528,9 @@ private fun DragHandle(
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     Box(
         modifier = Modifier
-            .size(width = sz(34, 30), height = sz(36, 32))
-            .clip(RoundedCornerShape(12.dp))
+            // Narrow and small: the handle gives its width back to the tools.
+            .size(width = sz(22, 20), height = sz(26, 24))
+            .clip(RoundedCornerShape(9.dp))
             .background(trayColor())
             .onGloballyPositioned { coords = it }
             .pointerInput(Unit) {
@@ -840,7 +841,8 @@ private fun ToolOptions(
         }
         ToolMode.TEXT -> {
             ColorDots("ink", toolState.textColorArgb) { argb -> onToolUpdate { it.copy(textColorArgb = argb) } }
-            SizeDots("text", 8f..120f, toolState.textSize) { v -> onToolUpdate { it.copy(textSize = v) } }
+            // The size is set with the plus and minus buttons only: the fixed sizes and the slot
+            // for adding another one are gone.
             FontStepper(toolState.textSize) { v -> onToolUpdate { it.copy(textSize = v) } }
         }
         ToolMode.IMAGE, ToolMode.HAND -> {
