@@ -269,6 +269,10 @@ fun PdfViewerScreen(
     var dragTarget by remember { mutableStateOf<ToolbarEdge?>(null) }
     var dockBounds by remember { mutableStateOf<Rect?>(null) }
     var dockBoundsEdge by remember { mutableStateOf<ToolbarEdge?>(null) }
+    // The bar is pulled back inside the screen by this much when a layout pass finds any part of
+    // it outside. It is recomputed on every pass, so a rotation, a resize or a drag can never
+    // leave the bar, or its handle, off the screen.
+    var fitOffset by remember { mutableStateOf(IntOffset.Zero) }
 
     val gapPx = with(density) { 2.dp.roundToPx() }
     val bounds = dockBounds
@@ -287,6 +291,13 @@ fun PdfViewerScreen(
         dragging = false
         dragTarget = null
         dragOffset = Offset.Zero
+        fitOffset = IntOffset.Zero
+        dockBounds = null
+        dockBoundsEdge = null
+    }
+    LaunchedEffect(edge) {
+        // A new edge is a new placement; the fit is measured again from that edge.
+        fitOffset = IntOffset.Zero
     }
     val wideLandscape = configuration.smallestScreenWidthDp >= 600 &&
         configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -1107,16 +1118,20 @@ fun PdfViewerScreen(
             val dockModifier = when (edge) {
                 ToolbarEdge.TOP -> Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = tabsPad)
                 ToolbarEdge.BOTTOM -> Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                // Anchored to the top corner, not to the middle of the side: a bar whose column
-                // is taller than the screen used to be centred, which put its top, and the handle
-                // with it, above the screen. Anchored, the top of the bar is always on screen.
-                ToolbarEdge.LEFT -> Modifier.align(AbsoluteAlignment.TopLeft).fillMaxHeight().padding(top = tabsPad)
-                ToolbarEdge.RIGHT -> Modifier.align(AbsoluteAlignment.TopRight).fillMaxHeight().padding(top = tabsPad)
+                // Same edge and same side placement as before; the fit pass below keeps the
+                // whole box inside the screen after a rotation.
+                ToolbarEdge.LEFT -> Modifier.align(AbsoluteAlignment.CenterLeft).fillMaxHeight().padding(top = tabsPad)
+                ToolbarEdge.RIGHT -> Modifier.align(AbsoluteAlignment.CenterRight).fillMaxHeight().padding(top = tabsPad)
             }
 
             AnimatedVisibility(
                 visible = chromeVisible,
-                modifier = dockModifier.absoluteOffset { IntOffset(dragOffset.x.roundToInt(), dragOffset.y.roundToInt()) },
+                modifier = dockModifier.absoluteOffset {
+                    IntOffset(
+                        dragOffset.x.roundToInt() + fitOffset.x,
+                        dragOffset.y.roundToInt() + fitOffset.y
+                    )
+                },
                 enter = enter,
                 exit = exit
             ) {
@@ -1125,6 +1140,32 @@ fun PdfViewerScreen(
                         if (!dragging) {
                             dockBounds = it.boundsInRoot()
                             dockBoundsEdge = edge
+                            // Keep the whole box inside the screen: a bar that is taller than the
+                            // screen keeps its top edge on screen and gives up its bottom, so the
+                            // handle is always reachable.
+                            val r = it.boundsInRoot()
+                            val w = containerSize.width
+                            val h = containerSize.height
+                            var dx = 0f
+                            var dy = 0f
+                            if (w > 0 && r.width <= w) {
+                                if (r.left < 0f) dx = -r.left
+                                else if (r.right > w) dx = w - r.right
+                            } else if (r.left < 0f) {
+                                dx = -r.left
+                            }
+                            if (h > 0 && r.height <= h) {
+                                if (r.top < 0f) dy = -r.top
+                                else if (r.bottom > h) dy = h - r.bottom
+                            } else if (r.top < 0f) {
+                                dy = -r.top
+                            }
+                            if (dx != 0f || dy != 0f) {
+                                fitOffset = IntOffset(
+                                    (fitOffset.x + dx).roundToInt(),
+                                    (fitOffset.y + dy).roundToInt()
+                                )
+                            }
                         }
                     }
                 ) {
