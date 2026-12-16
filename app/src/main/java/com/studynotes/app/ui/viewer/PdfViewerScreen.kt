@@ -223,6 +223,9 @@ fun PdfViewerScreen(
     var jumpNonce by remember { mutableIntStateOf(0) }
     var textEditor by remember { mutableStateOf<TextEditorState?>(null) }
     var editText by remember { mutableStateOf("") }
+    // The box a new text edit becomes. It is put on the page as soon as the first letter is typed,
+    // so the box is visible while the keyboard is still up, not only after it closes.
+    var draftTextId by remember { mutableStateOf<String?>(null) }
     var docView by remember { mutableStateOf<DocumentView?>(null) }
     // The eyedropper: armed from the colour panel, then the next tap on a page delivers its colour here.
     var eyedropperApply by remember { mutableStateOf<((Int) -> Unit)?>(null) }
@@ -278,8 +281,12 @@ fun PdfViewerScreen(
     var tabsBottomPx by remember { mutableIntStateOf(0) }
     val configuration = LocalConfiguration.current
     LaunchedEffect(configuration.orientation) {
-        // The tab bar is about to be measured again in the new orientation.
+        // A new orientation means a new screen: the tab bar is measured again, and a drag that was
+        // in flight when the device turned over cannot leave the bar parked off-screen.
         tabsBottomPx = 0
+        dragging = false
+        dragTarget = null
+        dragOffset = Offset.Zero
     }
     val wideLandscape = configuration.smallestScreenWidthDp >= 600 &&
         configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -405,6 +412,36 @@ fun PdfViewerScreen(
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.flush() }
 
+    // The box a text edit produces, from the finger position and the current text settings.
+    fun newTextBox(editor: TextEditorState, text: String): TextData {
+        // The box starts where the finger touched. Text that reads right to left grows leftwards
+        // from that point, so its right edge stays under the finger; text that reads left to right
+        // grows rightwards from it.
+        val width = 0.5f
+        val tapX = editor.x.coerceIn(0f, 1f)
+        val rightToLeft = toolState.textAlign == 2
+        val x = if (rightToLeft) {
+            (tapX - width).coerceIn(0f, 1f - width)
+        } else {
+            tapX.coerceIn(0f, 1f - width)
+        }
+        return TextData(
+            x = x,
+            y = editor.y.coerceIn(0f, 0.98f),
+            width = width,
+            text = text,
+            colorArgb = toolState.textColorArgb,
+            size = toolState.textSize,
+            font = toolState.textFont,
+            bold = toolState.textBold,
+            italic = toolState.textItalic,
+            align = toolState.textAlign,
+            backgroundArgb = toolState.textBackgroundArgb,
+            borderArgb = toolState.textBorderArgb,
+            cornerRadius = toolState.textCornerRadius
+        )
+    }
+
     // Writes whatever is typed in the text box that sits on the page, then closes it.
     val commitInlineText: () -> Unit = {
         val editor = textEditor
@@ -412,33 +449,20 @@ fun PdfViewerScreen(
             val text = editText.trim()
             val existing = editor.existing
             if (existing == null) {
-                if (text.isNotEmpty()) {
-                    // The box starts where the finger touched. Text that reads right to left grows
-                    // leftwards from that point, so its right edge stays under the finger; text
-                    // that reads left to right grows rightwards from it.
-                    val width = 0.5f
-                    val tapX = editor.x.coerceIn(0f, 1f)
-                    val rightToLeft = toolState.textAlign == 2
-                    val x = if (rightToLeft) {
-                        (tapX - width).coerceIn(0f, 1f - width)
+                val draft = draftTextId
+                if (draft != null) {
+                    // The box was already put on the page while typing; finish it here.
+                    if (text.isEmpty()) {
+                        viewModel.removeText(editor.page, draft)
                     } else {
-                        tapX.coerceIn(0f, 1f - width)
+                        val current = pages[editor.page]?.texts?.firstOrNull { it.id == draft }
+                        if (current != null) viewModel.updateText(editor.page, current.copy(text = text))
+                        selectPage = editor.page
+                        selectId = draft
+                        selectNonce++
                     }
-                    val box = TextData(
-                        x = x,
-                        y = editor.y.coerceIn(0f, 0.98f),
-                        width = width,
-                        text = text,
-                        colorArgb = toolState.textColorArgb,
-                        size = toolState.textSize,
-                        font = toolState.textFont,
-                        bold = toolState.textBold,
-                        italic = toolState.textItalic,
-                        align = toolState.textAlign,
-                        backgroundArgb = toolState.textBackgroundArgb,
-                        borderArgb = toolState.textBorderArgb,
-                        cornerRadius = toolState.textCornerRadius
-                    )
+                } else if (text.isNotEmpty()) {
+                    val box = newTextBox(editor, text)
                     viewModel.addText(editor.page, box)
                     selectPage = editor.page
                     selectId = box.id
@@ -451,6 +475,7 @@ fun PdfViewerScreen(
                 viewModel.updateText(editor.page, current.copy(text = text))
             }
             textEditor = null
+            draftTextId = null
         }
     }
 
@@ -953,7 +978,24 @@ fun PdfViewerScreen(
                         italic = live?.italic ?: toolState.textItalic,
                         align = live?.align ?: toolState.textAlign,
                         backgroundArgb = live?.backgroundArgb ?: toolState.textBackgroundArgb,
-                        onTextChange = { editText = it },
+                        onTextChange = { typed ->
+                            editText = typed
+                            val ed = textEditor
+                            if (ed != null && ed.existing == null) {
+                                val text = typed.trim()
+                                val id = draftTextId
+                                if (id == null) {
+                                    if (text.isNotEmpty()) {
+                                        val box = newTextBox(ed, text)
+                                        viewModel.addText(ed.page, box)
+                                        draftTextId = box.id
+                                    }
+                                } else {
+                                    val current = pages[ed.page]?.texts?.firstOrNull { it.id == id }
+                                    if (current != null) viewModel.updateText(ed.page, current.copy(text = text))
+                                }
+                            }
+                        },
                         onDone = { commitInlineText() },
                         onDelete = editor.existing?.let { e ->
                             {
@@ -1065,8 +1107,11 @@ fun PdfViewerScreen(
             val dockModifier = when (edge) {
                 ToolbarEdge.TOP -> Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = tabsPad)
                 ToolbarEdge.BOTTOM -> Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                ToolbarEdge.LEFT -> Modifier.align(AbsoluteAlignment.CenterLeft).fillMaxHeight().padding(top = tabsPad)
-                ToolbarEdge.RIGHT -> Modifier.align(AbsoluteAlignment.CenterRight).fillMaxHeight().padding(top = tabsPad)
+                // Anchored to the top corner, not to the middle of the side: a bar whose column
+                // is taller than the screen used to be centred, which put its top, and the handle
+                // with it, above the screen. Anchored, the top of the bar is always on screen.
+                ToolbarEdge.LEFT -> Modifier.align(AbsoluteAlignment.TopLeft).fillMaxHeight().padding(top = tabsPad)
+                ToolbarEdge.RIGHT -> Modifier.align(AbsoluteAlignment.TopRight).fillMaxHeight().padding(top = tabsPad)
             }
 
             AnimatedVisibility(

@@ -764,8 +764,10 @@ class DocumentView @JvmOverloads constructor(
             null
         }
         ink.drawHighlighters(canvas, strokes, pageW, ph, liveHighlight)
-        ink.drawTapes(canvas, tapes, pageW, ph, alphaOf)
         ink.drawPens(canvas, strokes, pageW, ph)
+        // Tapes are drawn over both kinds of ink, so a tape hides the pen strokes under it too,
+        // not only the page underneath.
+        ink.drawTapes(canvas, tapes, pageW, ph, alphaOf)
         // Pictures set to sit over the ink are drawn after it and before the text boxes.
         ink.drawImages(canvas, images, pageW, ph, imageProvider, aboveInk = true)
         ink.drawTexts(canvas, texts, pageW, ph)
