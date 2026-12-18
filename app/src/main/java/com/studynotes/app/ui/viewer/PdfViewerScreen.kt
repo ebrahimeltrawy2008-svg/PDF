@@ -269,6 +269,10 @@ fun PdfViewerScreen(
     var dragTarget by remember { mutableStateOf<ToolbarEdge?>(null) }
     var dockBounds by remember { mutableStateOf<Rect?>(null) }
     var dockBoundsEdge by remember { mutableStateOf<ToolbarEdge?>(null) }
+    // The container the bar's box was measured in. A box measured on the other side of a rotation
+    // describes the old screen, and using it to reserve space makes the pages shorter than they
+    // really are, which is what moved the reading position.
+    var dockBoundsSize by remember { mutableStateOf(IntSize.Zero) }
     // The bar is pulled back inside the screen by this much when a layout pass finds any part of
     // it outside. It is recomputed on every pass, so a rotation, a resize or a drag can never
     // leave the bar, or its handle, off the screen.
@@ -276,7 +280,8 @@ fun PdfViewerScreen(
 
     val gapPx = with(density) { 2.dp.roundToPx() }
     val bounds = dockBounds
-    val boundsValid = chromeVisible && bounds != null && dockBoundsEdge == edge
+    val boundsValid = chromeVisible && bounds != null && dockBoundsEdge == edge &&
+        dockBoundsSize == containerSize && containerSize != IntSize.Zero
 
     // ---- File tabs (recent files) ----
     val repository = app.repository
@@ -294,6 +299,7 @@ fun PdfViewerScreen(
         fitOffset = IntOffset.Zero
         dockBounds = null
         dockBoundsEdge = null
+        dockBoundsSize = IntSize.Zero
     }
     LaunchedEffect(edge) {
         // A new edge is a new placement; the fit is measured again from that edge.
@@ -1140,6 +1146,7 @@ fun PdfViewerScreen(
                         if (!dragging) {
                             dockBounds = it.boundsInRoot()
                             dockBoundsEdge = edge
+                            dockBoundsSize = containerSize
                             // Keep the whole box inside the screen: a bar that is taller than the
                             // screen keeps its top edge on screen and gives up its bottom, so the
                             // handle is always reachable.

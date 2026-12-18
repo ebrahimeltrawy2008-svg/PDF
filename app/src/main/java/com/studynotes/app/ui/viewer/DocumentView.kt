@@ -493,24 +493,14 @@ class DocumentView @JvmOverloads constructor(
     fun setContentInsets(left: Int, top: Int, right: Int, bottom: Int) {
         if (left == insetL && top == insetT && right == insetR && bottom == insetB) return
         // Remember which part of which page is at the top of the viewport and put it back afterwards.
-        var anchorPage = -1
-        var anchorFraction = 0f
-        if (pageCount > 0 && pageW > 0f && pendingInitialPage < 0) {
-            val docYTop = (viewT - ty) / zoom
-            anchorPage = pageIndexAtDocY(docYTop)
-            if (anchorPage >= 0) anchorFraction = (docYTop - pageTops[anchorPage]) / pageHeights[anchorPage]
-        }
+        captureAnchor()
         insetL = max(0, left)
         insetT = max(0, top)
         insetR = max(0, right)
         insetB = max(0, bottom)
         if (width > 0 && height > 0) {
             relayout()
-            if (anchorPage >= 0 && anchorPage < pageCount) {
-                val docY = pageTops[anchorPage] + anchorFraction * pageHeights[anchorPage]
-                ty = viewT - docY * zoom
-                clampTransform()
-            }
+            restoreAnchor()
             scheduleDetail()
         }
         invalidate()
@@ -567,8 +557,37 @@ class DocumentView @JvmOverloads constructor(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        // A rotation or a resize rebuilds every page's height. The scroll position is kept in
+        // pixels, so without this the pages would be re-placed under an old offset and the clamp
+        // below would pin the reader to whichever end the arithmetic happened to land on.
+        captureAnchor()
         relayout()
+        restoreAnchor()
         invalidate()
+    }
+
+    /** The page under the top of the viewport and how far into it, so a layout change can keep it. */
+    private var anchorPage = -1
+    private var anchorFraction = 0f
+
+    private fun captureAnchor() {
+        anchorPage = -1
+        if (pageCount == 0 || pageW <= 0f || pendingInitialPage >= 0) return
+        if (pageTops.size < pageCount || pageHeights.size < pageCount) return
+        val docYTop = (viewT - ty) / zoom
+        val p = pageIndexAtDocY(docYTop)
+        if (p < 0 || p >= pageCount) return
+        anchorPage = p
+        anchorFraction = ((docYTop - pageTops[p]) / pageHeights[p]).coerceIn(0f, 1f)
+    }
+
+    private fun restoreAnchor() {
+        val p = anchorPage
+        anchorPage = -1
+        if (p < 0 || p >= pageCount || pageTops.size < pageCount || pageHeights.size < pageCount) return
+        val docY = pageTops[p] + anchorFraction * pageHeights[p]
+        ty = viewT - docY * zoom
+        clampTransform()
     }
 
     // =====================================================================================
