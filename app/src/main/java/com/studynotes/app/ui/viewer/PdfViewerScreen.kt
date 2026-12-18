@@ -255,6 +255,10 @@ fun PdfViewerScreen(
     val quickSlots by settings.quickSlots.collectAsStateWithLifecycle(initialValue = defaultQuickSlots())
     var editingSlot by remember { mutableStateOf<Int?>(null) }
     var quickSize by remember { mutableStateOf(IntSize.Zero) }
+    // Where the quick tools bar sits, kept as a fraction of the room it has to move in. A pixel
+    // position belongs to one screen: the right edge of a portrait screen is the middle of a
+    // landscape one, which is why the bar used to drift to the centre after a rotation.
+    var quickFraction by remember { mutableStateOf<Offset?>(null) }
     var quickOffset by remember { mutableStateOf<Offset?>(null) }
     var quickLoaded by remember { mutableStateOf(false) }
     var pendingImagePage by remember { mutableIntStateOf(0) }
@@ -269,19 +273,10 @@ fun PdfViewerScreen(
     var dragTarget by remember { mutableStateOf<ToolbarEdge?>(null) }
     var dockBounds by remember { mutableStateOf<Rect?>(null) }
     var dockBoundsEdge by remember { mutableStateOf<ToolbarEdge?>(null) }
-    // The container the bar's box was measured in. A box measured on the other side of a rotation
-    // describes the old screen, and using it to reserve space makes the pages shorter than they
-    // really are, which is what moved the reading position.
-    var dockBoundsSize by remember { mutableStateOf(IntSize.Zero) }
-    // The bar is pulled back inside the screen by this much when a layout pass finds any part of
-    // it outside. It is recomputed on every pass, so a rotation, a resize or a drag can never
-    // leave the bar, or its handle, off the screen.
-    var fitOffset by remember { mutableStateOf(IntOffset.Zero) }
 
     val gapPx = with(density) { 2.dp.roundToPx() }
     val bounds = dockBounds
-    val boundsValid = chromeVisible && bounds != null && dockBoundsEdge == edge &&
-        dockBoundsSize == containerSize && containerSize != IntSize.Zero
+    val boundsValid = chromeVisible && bounds != null && dockBoundsEdge == edge
 
     // ---- File tabs (recent files) ----
     val repository = app.repository
@@ -296,22 +291,6 @@ fun PdfViewerScreen(
         dragging = false
         dragTarget = null
         dragOffset = Offset.Zero
-        fitOffset = IntOffset.Zero
-        dockBounds = null
-        dockBoundsEdge = null
-        dockBoundsSize = IntSize.Zero
-    }
-    LaunchedEffect(edge) {
-        // A new edge is a new placement; the fit is measured again from that edge.
-        fitOffset = IntOffset.Zero
-    }
-    LaunchedEffect(containerSize) {
-        // A new screen size is a new placement too: the bar goes back to the edge it is docked on
-        // and is only moved from there if that edge puts it outside. Both directions of rotation.
-        fitOffset = IntOffset.Zero
-        dockBounds = null
-        dockBoundsEdge = null
-        dockBoundsSize = IntSize.Zero
     }
     val wideLandscape = configuration.smallestScreenWidthDp >= 600 &&
         configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -384,12 +363,22 @@ fun PdfViewerScreen(
         }
         tabTitles = titles
     }
-    LaunchedEffect(containerSize, quickSize) {
-        if (quickOffset == null && containerSize.width > 0 && quickSize.width > 0) {
+    LaunchedEffect(Unit) {
+        if (quickFraction == null) {
             val (fx, fy) = settings.quickBarPosition.first()
+            quickFraction = Offset(fx.coerceIn(0f, 1f), fy.coerceIn(0f, 1f))
+        }
+    }
+    // The place on screen is worked out from that fraction every time the screen or the bar changes
+    // size, so the bar keeps its edge in both directions of rotation and never leaves the screen.
+    LaunchedEffect(containerSize, quickSize, quickFraction) {
+        val f = quickFraction ?: return@LaunchedEffect
+        if (containerSize.width > 0 && containerSize.height > 0 && quickSize.width > 0 && quickSize.height > 0) {
+            val spanX = max(0, containerSize.width - quickSize.width).toFloat()
+            val spanY = max(0, containerSize.height - quickSize.height).toFloat()
             quickOffset = Offset(
-                fx.coerceIn(0f, 1f) * max(0, containerSize.width - quickSize.width),
-                fy.coerceIn(0f, 1f) * max(0, containerSize.height - quickSize.height)
+                f.x.coerceIn(0f, 1f) * spanX,
+                f.y.coerceIn(0f, 1f) * spanY
             )
         }
     }
@@ -1140,12 +1129,7 @@ fun PdfViewerScreen(
 
             AnimatedVisibility(
                 visible = chromeVisible,
-                modifier = dockModifier.absoluteOffset {
-                    IntOffset(
-                        dragOffset.x.roundToInt() + fitOffset.x,
-                        dragOffset.y.roundToInt() + fitOffset.y
-                    )
-                },
+                modifier = dockModifier.absoluteOffset { IntOffset(dragOffset.x.roundToInt(), dragOffset.y.roundToInt()) },
                 enter = enter,
                 exit = exit
             ) {
@@ -1154,39 +1138,6 @@ fun PdfViewerScreen(
                         if (!dragging) {
                             dockBounds = it.boundsInRoot()
                             dockBoundsEdge = edge
-                            dockBoundsSize = containerSize
-                            // Keep the whole box inside the screen. The correction is worked out
-                            // from where the edge would put the bar, with the correction removed
-                            // again, so it is an absolute answer rather than a running total: a
-                            // correction that was needed for one frame can never be carried into
-                            // the next one and leave the bar parked past the edge.
-                            val r = it.boundsInRoot()
-                            val w = containerSize.width
-                            val h = containerSize.height
-                            if (w > 0 && h > 0) {
-                                val naturalLeft = r.left - fitOffset.x
-                                val naturalRight = r.right - fitOffset.x
-                                val naturalTop = r.top - fitOffset.y
-                                val naturalBottom = r.bottom - fitOffset.y
-                                var dx = 0f
-                                var dy = 0f
-                                if (r.width > w) {
-                                    dx = -naturalLeft
-                                } else if (naturalRight > w) {
-                                    dx = w - naturalRight
-                                } else if (naturalLeft < 0f) {
-                                    dx = -naturalLeft
-                                }
-                                if (r.height > h) {
-                                    dy = -naturalTop
-                                } else if (naturalBottom > h) {
-                                    dy = h - naturalBottom
-                                } else if (naturalTop < 0f) {
-                                    dy = -naturalTop
-                                }
-                                val next = IntOffset(dx.roundToInt(), dy.roundToInt())
-                                if (next != fitOffset) fitOffset = next
-                            }
                         }
                     }
                 ) {
@@ -1273,18 +1224,19 @@ fun PdfViewerScreen(
                         val current = quickOffset ?: Offset.Zero
                         val maxX = max(0, containerSize.width - quickSize.width).toFloat()
                         val maxY = max(0, containerSize.height - quickSize.height).toFloat()
-                        quickOffset = Offset(
+                        val next = Offset(
                             (current.x + delta.x).coerceIn(0f, maxX),
                             (current.y + delta.y).coerceIn(0f, maxY)
                         )
+                        quickOffset = next
+                        quickFraction = Offset(
+                            if (maxX > 0f) next.x / maxX else 0f,
+                            if (maxY > 0f) next.y / maxY else 0f
+                        )
                     },
                     onDragEnd = {
-                        val current = quickOffset
-                        if (current != null) {
-                            val spanX = max(1, containerSize.width - quickSize.width).toFloat()
-                            val spanY = max(1, containerSize.height - quickSize.height).toFloat()
-                            scope.launch { settings.setQuickBarPosition(current.x / spanX, current.y / spanY) }
-                        }
+                        val f = quickFraction
+                        if (f != null) scope.launch { settings.setQuickBarPosition(f.x, f.y) }
                     },
                     modifier = Modifier
                         .align(AbsoluteAlignment.TopLeft)
