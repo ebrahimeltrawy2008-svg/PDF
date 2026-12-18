@@ -305,6 +305,14 @@ fun PdfViewerScreen(
         // A new edge is a new placement; the fit is measured again from that edge.
         fitOffset = IntOffset.Zero
     }
+    LaunchedEffect(containerSize) {
+        // A new screen size is a new placement too: the bar goes back to the edge it is docked on
+        // and is only moved from there if that edge puts it outside. Both directions of rotation.
+        fitOffset = IntOffset.Zero
+        dockBounds = null
+        dockBoundsEdge = null
+        dockBoundsSize = IntSize.Zero
+    }
     val wideLandscape = configuration.smallestScreenWidthDp >= 600 &&
         configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val fileTabs = openTabIds.mapNotNull { id ->
@@ -1147,31 +1155,37 @@ fun PdfViewerScreen(
                             dockBounds = it.boundsInRoot()
                             dockBoundsEdge = edge
                             dockBoundsSize = containerSize
-                            // Keep the whole box inside the screen: a bar that is taller than the
-                            // screen keeps its top edge on screen and gives up its bottom, so the
-                            // handle is always reachable.
+                            // Keep the whole box inside the screen. The correction is worked out
+                            // from where the edge would put the bar, with the correction removed
+                            // again, so it is an absolute answer rather than a running total: a
+                            // correction that was needed for one frame can never be carried into
+                            // the next one and leave the bar parked past the edge.
                             val r = it.boundsInRoot()
                             val w = containerSize.width
                             val h = containerSize.height
-                            var dx = 0f
-                            var dy = 0f
-                            if (w > 0 && r.width <= w) {
-                                if (r.left < 0f) dx = -r.left
-                                else if (r.right > w) dx = w - r.right
-                            } else if (r.left < 0f) {
-                                dx = -r.left
-                            }
-                            if (h > 0 && r.height <= h) {
-                                if (r.top < 0f) dy = -r.top
-                                else if (r.bottom > h) dy = h - r.bottom
-                            } else if (r.top < 0f) {
-                                dy = -r.top
-                            }
-                            if (dx != 0f || dy != 0f) {
-                                fitOffset = IntOffset(
-                                    (fitOffset.x + dx).roundToInt(),
-                                    (fitOffset.y + dy).roundToInt()
-                                )
+                            if (w > 0 && h > 0) {
+                                val naturalLeft = r.left - fitOffset.x
+                                val naturalRight = r.right - fitOffset.x
+                                val naturalTop = r.top - fitOffset.y
+                                val naturalBottom = r.bottom - fitOffset.y
+                                var dx = 0f
+                                var dy = 0f
+                                if (r.width > w) {
+                                    dx = -naturalLeft
+                                } else if (naturalRight > w) {
+                                    dx = w - naturalRight
+                                } else if (naturalLeft < 0f) {
+                                    dx = -naturalLeft
+                                }
+                                if (r.height > h) {
+                                    dy = -naturalTop
+                                } else if (naturalBottom > h) {
+                                    dy = h - naturalBottom
+                                } else if (naturalTop < 0f) {
+                                    dy = -naturalTop
+                                }
+                                val next = IntOffset(dx.roundToInt(), dy.roundToInt())
+                                if (next != fitOffset) fitOffset = next
                             }
                         }
                     }
